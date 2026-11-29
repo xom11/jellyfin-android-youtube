@@ -7,86 +7,198 @@ import org.junit.jupiter.api.Test
 
 class MiniPlayerHelperTest {
     @Test
-    fun `computeMiniSize scales cleanly for landscape tablet and portrait phone`() {
-        val (tabW, tabH) = MiniPlayerGeometry.computeMiniSize(
-            parentWidth = 3200,
-            parentHeight = 2136,
-            aspectRatio = 16f / 9f,
-            density = 2.5f,
-        )
-        assertEquals(800, tabW)
-        assertEquals(450, tabH)
-
-        val (phoneW, phoneH) = MiniPlayerGeometry.computeMiniSize(
-            parentWidth = 1080,
-            parentHeight = 2400,
-            aspectRatio = 16f / 9f,
-            density = 2.75f,
-        )
-        assertEquals(550, phoneW)
-        assertEquals(309, phoneH)
-    }
-
-    @Test
-    fun `computeMiniSize clamps portrait video aspect ratio and caps height`() {
-        val (w, h) = MiniPlayerGeometry.computeMiniSize(
-            parentWidth = 1080,
+    fun `computeMiniSize scales with pinch and clamps bounds`() {
+        val (baseW, baseH) = MiniPlayerGeometry.computeMiniSize(
+            parentWidth = 1280,
             parentHeight = 800,
-            aspectRatio = 0.25f, // clamped to 0.6f
-            density = 2f,
+            density = 1f,
+            aspectRatio = 16f / 9f,
         )
-        assertEquals(400, w)
-        assertTrue(h <= (800 * 0.35f).toInt())
-    }
+        assertEquals(320, baseW)
+        assertEquals(180, baseH)
 
-    @Test
-    fun `snapToNearestCorner selects all four corners and honors flick velocity`() {
-        val w = 600
-        val h = 340
-        val left = 40
-        val top = 40
-        val right = 1960
-        val bottom = 1160
-
-        assertEquals(40f to 40f, MiniPlayerGeometry.snapToNearestCorner(100f, 100f, w, h, left, top, right, bottom))
-        assertEquals(1360f to 40f, MiniPlayerGeometry.snapToNearestCorner(1300f, 100f, w, h, left, top, right, bottom))
-        assertEquals(40f to 820f, MiniPlayerGeometry.snapToNearestCorner(100f, 800f, w, h, left, top, right, bottom))
-        assertEquals(1360f to 820f, MiniPlayerGeometry.snapToNearestCorner(1300f, 800f, w, h, left, top, right, bottom))
-
-        // Starting slightly left of horizontal midpoint, fast flick right snaps to right edge
-        val (flickX, _) = MiniPlayerGeometry.snapToNearestCorner(
-            x = 650f,
-            y = 800f,
-            width = w,
-            height = h,
-            safeLeft = left,
-            safeTop = top,
-            safeRight = right,
-            safeBottom = bottom,
-            velocityX = 3000f,
-            velocityY = 0f,
+        val (largeW, largeH) = MiniPlayerGeometry.computeMiniSize(
+            parentWidth = 1280,
+            parentHeight = 800,
+            density = 1f,
+            aspectRatio = 16f / 9f,
+            widthScale = 1.4f,
         )
-        assertEquals(1360f, flickX)
+        assertTrue(largeW > baseW)
+        assertTrue(largeH > baseH)
+
+        val (smallW, _) = MiniPlayerGeometry.computeMiniSize(
+            parentWidth = 1280,
+            parentHeight = 800,
+            density = 1f,
+            aspectRatio = 16f / 9f,
+            widthScale = 0.5f,
+        )
+        assertEquals(240, smallW)
+
+        val (clampedMaxW, _) = MiniPlayerGeometry.computeMiniSize(
+            parentWidth = 1280,
+            parentHeight = 800,
+            density = 1f,
+            aspectRatio = 16f / 9f,
+            widthScale = 3.0f,
+        )
+        assertEquals(464, clampedMaxW)
     }
 
     @Test
-    fun `shouldDismiss triggers on drag past 35 percent or fast outward fling`() {
-        val width = 600
-        val parentWidth = 2000
-        val density = 2.5f
+    fun `evaluateVerticalRelease dismisses on down drag or down fling`() {
+        val dismissByDistance = MiniPlayerGeometry.evaluateVerticalRelease(
+            dy = 90f,
+            velocityY = 100f,
+            miniHeight = 180,
+            density = 1f,
+        )
+        assertEquals(VerticalAction.DISMISS, dismissByDistance)
 
-        assertFalse(MiniPlayerGeometry.shouldDismiss(100f, width, parentWidth, 0f, density))
-        assertFalse(MiniPlayerGeometry.shouldDismiss(-100f, width, parentWidth, 0f, density))
-        assertTrue(MiniPlayerGeometry.shouldDismiss(-220f, width, parentWidth, 0f, density))
-        assertTrue(MiniPlayerGeometry.shouldDismiss(1620f, width, parentWidth, 0f, density))
-        assertTrue(MiniPlayerGeometry.shouldDismiss(-10f, width, parentWidth, -2500f, density))
-        assertTrue(MiniPlayerGeometry.shouldDismiss(1410f, width, parentWidth, 2500f, density))
+        val dismissByFling = MiniPlayerGeometry.evaluateVerticalRelease(
+            dy = 25f,
+            velocityY = 900f,
+            miniHeight = 180,
+            density = 1f,
+        )
+        assertEquals(VerticalAction.DISMISS, dismissByFling)
+
+        val snapSmallDown = MiniPlayerGeometry.evaluateVerticalRelease(
+            dy = 20f,
+            velocityY = 100f,
+            miniHeight = 180,
+            density = 1f,
+        )
+        assertEquals(VerticalAction.SNAP_BACK, snapSmallDown)
     }
 
     @Test
-    fun `dismissAlpha stays opaque inside screen and fades smoothly past edge`() {
-        assertEquals(1.0f, MiniPlayerGeometry.dismissAlpha(200f, 600, 2000))
-        assertEquals(0.625f, MiniPlayerGeometry.dismissAlpha(-300f, 600, 2000))
-        assertEquals(0.25f, MiniPlayerGeometry.dismissAlpha(-900f, 600, 2000))
+    fun `evaluateVerticalRelease expands on up drag or up fling`() {
+        val expandByDistance = MiniPlayerGeometry.evaluateVerticalRelease(
+            dy = -90f,
+            velocityY = -100f,
+            miniHeight = 180,
+            density = 1f,
+        )
+        assertEquals(VerticalAction.EXPAND, expandByDistance)
+
+        val expandByFling = MiniPlayerGeometry.evaluateVerticalRelease(
+            dy = -25f,
+            velocityY = -950f,
+            miniHeight = 180,
+            density = 1f,
+        )
+        assertEquals(VerticalAction.EXPAND, expandByFling)
+
+        val snapSmallUp = MiniPlayerGeometry.evaluateVerticalRelease(
+            dy = -20f,
+            velocityY = -100f,
+            miniHeight = 180,
+            density = 1f,
+        )
+        assertEquals(VerticalAction.SNAP_BACK, snapSmallUp)
+    }
+
+    @Test
+    fun `verticalDragVisuals shrinks fades down and zooms damped up`() {
+        val downMid = MiniPlayerGeometry.verticalDragVisuals(
+            dy = 36f,
+            miniHeight = 200,
+            density = 1f,
+        )
+        assertEquals(36f, downMid.translationYOffset, 0.01f)
+        assertTrue(downMid.scale < 1f && downMid.scale > MiniPlayerGeometry.MIN_VERTICAL_DISMISS_SCALE)
+        assertTrue(downMid.alpha < 1f && downMid.alpha > MiniPlayerGeometry.MIN_VERTICAL_DISMISS_ALPHA)
+        assertFalse(downMid.crossedThreshold)
+
+        val downOver = MiniPlayerGeometry.verticalDragVisuals(
+            dy = 120f,
+            miniHeight = 200,
+            density = 1f,
+        )
+        assertEquals(MiniPlayerGeometry.MIN_VERTICAL_DISMISS_SCALE, downOver.scale, 0.001f)
+        assertEquals(MiniPlayerGeometry.MIN_VERTICAL_DISMISS_ALPHA, downOver.alpha, 0.001f)
+        assertTrue(downOver.crossedThreshold)
+
+        val upOver = MiniPlayerGeometry.verticalDragVisuals(
+            dy = -100f,
+            miniHeight = 200,
+            density = 1f,
+        )
+        assertEquals(-65f, upOver.translationYOffset, 0.01f)
+        assertEquals(MiniPlayerGeometry.MAX_VERTICAL_EXPAND_SCALE, upOver.scale, 0.001f)
+        assertEquals(1f, upOver.alpha, 0.001f)
+        assertTrue(upOver.crossedThreshold)
+    }
+
+    @Test
+    fun `snapBottomCornerX chooses left or right bottom edge`() {
+        val leftSnap = MiniPlayerGeometry.snapBottomCornerX(
+            x = 200f,
+            width = 300,
+            safeLeft = 16,
+            safeRight = 1064,
+        )
+        assertEquals(16f, leftSnap, 0.01f)
+
+        val rightSnap = MiniPlayerGeometry.snapBottomCornerX(
+            x = 700f,
+            width = 300,
+            safeLeft = 16,
+            safeRight = 1064,
+        )
+        assertEquals(764f, rightSnap, 0.01f)
+
+        val rightFlingFromLeft = MiniPlayerGeometry.snapBottomCornerX(
+            x = 300f,
+            width = 300,
+            safeLeft = 16,
+            safeRight = 1064,
+            velocityX = 2000f,
+        )
+        assertEquals(764f, rightFlingFromLeft, 0.01f)
+    }
+
+    @Test
+    fun `shouldDismiss and dismissAlpha detect sideways edge drags`() {
+        assertFalse(
+            MiniPlayerGeometry.shouldDismiss(
+                x = 700f,
+                width = 300,
+                safeLeft = 16,
+                safeRight = 1064,
+                velocityX = 0f,
+                density = 1f,
+            ),
+        )
+        assertTrue(
+            MiniPlayerGeometry.shouldDismiss(
+                x = -120f,
+                width = 300,
+                safeLeft = 16,
+                safeRight = 1064,
+                velocityX = 0f,
+                density = 1f,
+            ),
+        )
+        assertTrue(
+            MiniPlayerGeometry.shouldDismiss(
+                x = 800f,
+                width = 300,
+                safeLeft = 16,
+                safeRight = 1064,
+                velocityX = 1100f,
+                density = 1f,
+            ),
+        )
+
+        val alphaMid = MiniPlayerGeometry.dismissAlpha(
+            x = 820f,
+            width = 300,
+            safeLeft = 16,
+            safeRight = 1064,
+        )
+        assertTrue(alphaMid < 1f && alphaMid > MiniPlayerGeometry.MIN_DRAG_ALPHA)
     }
 }

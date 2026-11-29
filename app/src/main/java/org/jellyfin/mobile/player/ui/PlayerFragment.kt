@@ -60,6 +60,7 @@ import org.jellyfin.mobile.utils.toast
 import org.jellyfin.sdk.model.api.MediaSegmentDto
 import org.jellyfin.sdk.model.api.MediaStream
 import org.koin.android.ext.android.inject
+import kotlin.math.abs
 import kotlin.math.max
 import androidx.media3.ui.R as Media3R
 
@@ -88,8 +89,13 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         private set
     private var wasMinimizedBeforePip: Boolean = false
     private var lastSystemInsets: Insets = Insets.NONE
+    private var miniControlsVisible: Boolean = false
 
     private val miniProgressHandler = Handler(Looper.getMainLooper())
+    private val hideMiniControlsRunnable = Runnable {
+        if (!viewModel.isPlaying) return@Runnable
+        hideMiniControls()
+    }
     private val updateMiniProgressRunnable = object : Runnable {
         override fun run() {
             if (!isMinimized || _playerBinding == null) return
@@ -132,6 +138,13 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             loadingIndicator.isVisible = playerState == Player.STATE_BUFFERING
             if (_playerBinding != null) {
                 updateMiniPlayPauseIcon()
+                if (isMinimized) {
+                    if (!isPlaying && playerState == Player.STATE_READY) {
+                        showMiniControls(autoHide = false)
+                    } else if (isPlaying && miniControlsVisible) {
+                        scheduleMiniControlsAutoHide()
+                    }
+                }
             }
         }
         viewModel.decoderType.observe(this) { type ->
@@ -153,7 +166,9 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             }
 
             // Update title and player menus
-            toolbar.title = mediaSource.getName(requireContext())
+            val title = mediaSource.getName(requireContext())
+            toolbar.title = title
+            _playerBinding?.miniTitle?.text = title
             playerMenus?.onQueueItemChanged(mediaSource, viewModel.queueManager.hasNext())
         }
 
@@ -234,6 +249,9 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         }
 
         // Handle toolbar back button
+        if (appPreferences.exoPlayerAllowMiniPlayer) {
+            toolbar.setNavigationIcon(R.drawable.ic_expand_more_white_24dp)
+        }
         toolbar.setNavigationOnClickListener { handleBackNavigation() }
 
         // Create playback menus
@@ -250,16 +268,45 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         miniPlayerHelper = MiniPlayerHelper(
             playerContainer = requireMainActivity().getPlayerContainer(),
             miniOverlay = playerBinding.miniPlayerOverlay,
+            onTap = {
+                if (miniControlsVisible) {
+                    expandFromMiniPlayer()
+                } else {
+                    showMiniControls(autoHide = viewModel.isPlaying)
+                }
+            },
             onExpand = { expandFromMiniPlayer() },
             onDismiss = { stopAndClosePlayer() },
+            onInteractionChanged = { interacting ->
+                if (interacting) {
+                    miniProgressHandler.removeCallbacks(hideMiniControlsRunnable)
+                } else if (miniControlsVisible && viewModel.isPlaying) {
+                    scheduleMiniControlsAutoHide()
+                }
+            },
         )
 
         playerBinding.miniCloseButton.setOnClickListener {
             stopAndClosePlayer()
         }
+        playerBinding.miniRewindButton.setOnClickListener {
+            viewModel.rewind()
+            updateMiniProgress()
+            showMiniControls(autoHide = viewModel.isPlaying)
+        }
         playerBinding.miniPlayPauseButton.setOnClickListener {
             viewModel.togglePlayPause()
             updateMiniPlayPauseIcon()
+            showMiniControls(autoHide = viewModel.isPlaying)
+        }
+        playerBinding.miniForwardButton.setOnClickListener {
+            viewModel.fastForward()
+            updateMiniProgress()
+            showMiniControls(autoHide = viewModel.isPlaying)
+        }
+        playerBinding.miniSpeedBadge.setOnClickListener {
+            onSpeedSelected(1.0f)
+            showMiniControls(autoHide = viewModel.isPlaying)
         }
         playerBinding.miniExpandButton.setOnClickListener {
             expandFromMiniPlayer()
@@ -280,6 +327,10 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
     override fun onResume() {
         super.onResume()
+
+        if (appPreferences.exoPlayerAllowMiniPlayer) {
+            toolbar.setNavigationIcon(R.drawable.ic_expand_more_white_24dp)
+        }
 
         // When returning from another app, fullscreen mode for landscape orientation has to be set again
         if (!isMinimized && isLandscape()) {
@@ -400,7 +451,10 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
      */
     fun onSpeedSelected(speed: Float): Boolean {
         return viewModel.setPlaybackSpeed(speed).also { changed ->
-            if (changed) playerMenus?.updateSelectedSpeed(speed)
+            if (changed) {
+                playerMenus?.updateSelectedSpeed(speed)
+                updateMiniSpeedBadge()
+            }
         }
     }
 
@@ -472,15 +526,25 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             if (isMinimized) {
                 wasMinimizedBeforePip = true
                 miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+                miniProgressHandler.removeCallbacks(hideMiniControlsRunnable)
+                miniControlsVisible = false
+                playerBinding.miniControlsContainer.isVisible = false
                 playerBinding.miniPlayerOverlay.isVisible = false
-                miniPlayerHelper?.exitMiniMode()
+                miniPlayerHelper?.exitMiniMode(animate = false)
             }
         } else if (wasMinimizedBeforePip) {
             wasMinimizedBeforePip = false
             playerView.useController = false
             playerBinding.miniPlayerOverlay.isVisible = true
+            updateMiniTitle()
+            updateMiniSpeedBadge()
             updateMiniProgress()
             updateMiniPlayPauseIcon()
+            if (viewModel.isPlaying) {
+                hideMiniControls()
+            } else {
+                showMiniControls(autoHide = false)
+            }
             miniProgressHandler.postDelayed(updateMiniProgressRunnable, MINI_PROGRESS_UPDATE_MS)
             miniPlayerHelper?.enterMiniMode(currentAspectRatio(), lastSystemInsets)
         } else {
@@ -509,7 +573,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+        miniProgressHandler.removeCallbacksAndMessages(null)
         miniPlayerHelper = null
         // Detach player from PlayerView
         playerView.player = null
@@ -581,8 +645,15 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         }
 
         playerBinding.miniPlayerOverlay.isVisible = true
+        updateMiniTitle()
+        updateMiniSpeedBadge()
         updateMiniPlayPauseIcon()
         updateMiniProgress()
+        if (viewModel.isPlaying) {
+            hideMiniControls()
+        } else {
+            showMiniControls(autoHide = false)
+        }
         miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
         miniProgressHandler.postDelayed(updateMiniProgressRunnable, MINI_PROGRESS_UPDATE_MS)
         miniPlayerHelper?.enterMiniMode(currentAspectRatio(), lastSystemInsets)
@@ -593,8 +664,12 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         isMinimized = false
 
         miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+        miniProgressHandler.removeCallbacks(hideMiniControlsRunnable)
+        miniControlsVisible = false
+        playerBinding.miniControlsContainer.animate().cancel()
+        playerBinding.miniControlsContainer.isVisible = false
         playerBinding.miniPlayerOverlay.isVisible = false
-        miniPlayerHelper?.exitMiniMode()
+        miniPlayerHelper?.exitMiniMode(animate = true)
 
         playerView.useController = true
         orientationListener.enable()
@@ -624,7 +699,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     }
 
     fun closePlayer() {
-        miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+        miniProgressHandler.removeCallbacksAndMessages(null)
         if (!isAdded || isRemoving) return
         parentFragmentManager.commit(allowStateLoss = true) {
             remove(this@PlayerFragment)
@@ -634,6 +709,59 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     fun isPlayingItem(playOptions: PlayOptions): Boolean {
         val targetId = playOptions.ids.getOrNull(playOptions.startIndex) ?: playOptions.ids.firstOrNull()
         return viewModel.playerOrNull != null && viewModel.currentItemId != null && viewModel.currentItemId == targetId
+    }
+
+    private fun showMiniControls(autoHide: Boolean) {
+        val binding = _playerBinding ?: return
+        miniControlsVisible = true
+        binding.miniControlsContainer.animate().cancel()
+        if (!binding.miniControlsContainer.isVisible) {
+            binding.miniControlsContainer.alpha = 0f
+            binding.miniControlsContainer.isVisible = true
+        }
+        binding.miniControlsContainer.animate()
+            .alpha(1f)
+            .setDuration(MINI_CONTROLS_FADE_MS)
+            .start()
+        miniProgressHandler.removeCallbacks(hideMiniControlsRunnable)
+        if (autoHide) {
+            scheduleMiniControlsAutoHide()
+        }
+    }
+
+    private fun scheduleMiniControlsAutoHide() {
+        miniProgressHandler.removeCallbacks(hideMiniControlsRunnable)
+        miniProgressHandler.postDelayed(hideMiniControlsRunnable, MINI_CONTROLS_TIMEOUT_MS)
+    }
+
+    private fun hideMiniControls() {
+        val binding = _playerBinding ?: return
+        miniProgressHandler.removeCallbacks(hideMiniControlsRunnable)
+        miniControlsVisible = false
+        if (!binding.miniControlsContainer.isVisible) return
+        binding.miniControlsContainer.animate().cancel()
+        binding.miniControlsContainer.animate()
+            .alpha(0f)
+            .setDuration(MINI_CONTROLS_FADE_MS)
+            .withEndAction {
+                _playerBinding?.miniControlsContainer?.isVisible = false
+            }
+            .start()
+    }
+
+    private fun updateMiniSpeedBadge() {
+        val binding = _playerBinding ?: return
+        val speed = viewModel.currentPlaybackSpeed
+        val showBadge = abs(speed - 1f) >= SPEED_BADGE_EPSILON
+        binding.miniSpeedBadge.isVisible = showBadge
+        if (showBadge) {
+            binding.miniSpeedBadge.text = SpeedSwipeHelper.formatSpeed(speed)
+        }
+    }
+
+    private fun updateMiniTitle() {
+        val binding = _playerBinding ?: return
+        binding.miniTitle.text = viewModel.mediaSourceOrNull?.getName(requireContext()).orEmpty()
     }
 
     private fun updateMiniPlayPauseIcon() {
@@ -676,6 +804,9 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     companion object {
         private const val MINI_PROGRESS_MAX = 1000
         private const val MINI_PROGRESS_UPDATE_MS = 500L
+        private const val MINI_CONTROLS_TIMEOUT_MS = 2500L
+        private const val MINI_CONTROLS_FADE_MS = 160L
+        private const val SPEED_BADGE_EPSILON = 0.01f
         private const val DEFAULT_ASPECT_RATIO = 16f / 9f
     }
 }

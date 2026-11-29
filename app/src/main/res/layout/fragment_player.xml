@@ -174,7 +174,7 @@
             tools:visibility="visible"/>
     </FrameLayout>
 
-    <FrameLayout
+    <org.jellyfin.mobile.player.ui.MiniPlayerTouchLayout
         android:id="@+id/mini_player_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -182,44 +182,130 @@
         android:focusable="true"
         android:visibility="gone">
 
-        <androidx.appcompat.widget.AppCompatImageButton
-            android:id="@+id/mini_close_button"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_gravity="top|end"
-            android:layout_margin="6dp"
-            android:background="@drawable/mini_player_button_background"
-            android:contentDescription="@string/mini_player_close"
-            android:padding="6dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_close_white_24dp" />
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/mini_player_border" />
 
-        <androidx.appcompat.widget.AppCompatImageButton
-            android:id="@+id/mini_play_pause_button"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_gravity="bottom|start"
-            android:layout_marginStart="6dp"
-            android:layout_marginBottom="10dp"
-            android:background="@drawable/mini_player_button_background"
-            android:contentDescription="@string/mini_player_play_pause"
-            android:padding="6dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_pause_black_42dp"
-            app:tint="@android:color/white" />
+        <FrameLayout
+            android:id="@+id/mini_controls_container"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            tools:visibility="visible">
 
-        <androidx.appcompat.widget.AppCompatImageButton
-            android:id="@+id/mini_expand_button"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_gravity="bottom|end"
-            android:layout_marginEnd="6dp"
-            android:layout_marginBottom="10dp"
-            android:background="@drawable/mini_player_button_background"
-            android:contentDescription="@string/mini_player_expand"
-            android:padding="6dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_fullscreen_enter_white_32dp" />
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_gravity="top"
+                android:background="@drawable/mini_player_scrim_top" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_gravity="bottom"
+                android:background="@drawable/mini_player_scrim_bottom" />
+
+            <TextView
+                android:id="@+id/mini_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginEnd="42dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#80000000"
+                android:shadowRadius="3"
+                android:textColor="@android:color/white"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:text="Sample Video Title" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/mini_close_button"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="4dp"
+                android:background="@drawable/mini_player_button_background"
+                android:contentDescription="@string/mini_player_close"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_close_white_24dp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <androidx.appcompat.widget.AppCompatImageButton
+                    android:id="@+id/mini_rewind_button"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/mini_player_button_background"
+                    android:contentDescription="@string/mini_player_rewind"
+                    android:padding="6dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_rewind_black_32dp"
+                    app:tint="@android:color/white" />
+
+                <androidx.appcompat.widget.AppCompatImageButton
+                    android:id="@+id/mini_play_pause_button"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:layout_marginHorizontal="14dp"
+                    android:background="@drawable/mini_player_button_background"
+                    android:contentDescription="@string/mini_player_play_pause"
+                    android:padding="7dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_pause_black_42dp"
+                    app:tint="@android:color/white" />
+
+                <androidx.appcompat.widget.AppCompatImageButton
+                    android:id="@+id/mini_forward_button"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/mini_player_button_background"
+                    android:contentDescription="@string/mini_player_forward"
+                    android:padding="6dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_fast_forward_black_32dp"
+                    app:tint="@android:color/white" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/mini_speed_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="22dp"
+                android:layout_gravity="bottom|start"
+                android:layout_marginStart="8dp"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/mini_player_speed_badge_background"
+                android:gravity="center"
+                android:paddingHorizontal="7dp"
+                android:textColor="@android:color/white"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:text="1.5x"
+                tools:visibility="visible" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/mini_expand_button"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_gravity="bottom|end"
+                android:layout_margin="6dp"
+                android:background="@drawable/mini_player_button_background"
+                android:contentDescription="@string/mini_player_expand"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_fullscreen_enter_white_32dp" />
+        </FrameLayout>
 
         <ProgressBar
             android:id="@+id/mini_progress_bar"
@@ -230,5 +316,5 @@
             android:max="1000"
             android:progressBackgroundTint="@color/playback_timebar_unplayed"
             android:progressTint="@color/jellyfin_accent" />
-    </FrameLayout>
+    </org.jellyfin.mobile.player.ui.MiniPlayerTouchLayout>
 </FrameLayout>
