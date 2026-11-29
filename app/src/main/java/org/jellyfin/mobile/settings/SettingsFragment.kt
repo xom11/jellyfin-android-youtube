@@ -59,6 +59,10 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
     private lateinit var rememberBrightnessPreference: Preference
     private lateinit var backgroundAudioPreference: Preference
     private lateinit var horizontalGesturePreference: Preference
+    private lateinit var speedGesturePreference: CheckBoxPreference
+    private lateinit var speedSwipeStepPreference: Preference
+    private lateinit var speedSwipeSensitivityPreference: Preference
+    private lateinit var rememberSpeedPreference: CheckBoxPreference
     private lateinit var directPlayAssPreference: Preference
     private lateinit var networkBufferPreference: Preference
     private lateinit var externalPlayerChoicePreference: Preference
@@ -127,6 +131,10 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
                 pressSpeedUpPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 backgroundAudioPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 horizontalGesturePreference.enabled = selection == VideoPlayerType.EXO_PLAYER
+                speedGesturePreference.enabled = selection == VideoPlayerType.EXO_PLAYER
+                speedSwipeStepPreference.enabled = selection == VideoPlayerType.EXO_PLAYER && speedGesturePreference.checked
+                speedSwipeSensitivityPreference.enabled = selection == VideoPlayerType.EXO_PLAYER && speedGesturePreference.checked
+                rememberSpeedPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 directPlayAssPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 networkBufferPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 externalPlayerChoicePreference.enabled = selection == VideoPlayerType.EXTERNAL_PLAYER
@@ -167,6 +175,72 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
             summaryRes = R.string.pref_exoplayer_allow_horizontal_gesture_summary
             enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
             defaultValue = true
+        }
+        speedGesturePreference = checkBox(Constants.PREF_EXOPLAYER_ALLOW_SPEED_GESTURE) {
+            titleRes = R.string.pref_exoplayer_allow_speed_gesture
+            summaryRes = R.string.pref_exoplayer_allow_speed_gesture_summary
+            enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
+            defaultValue = true
+            defaultOnCheckedChange { checked ->
+                speedSwipeStepPreference.enabled = checked
+                speedSwipeSensitivityPreference.enabled = checked
+            }
+        }
+        val speedStepOptions = listOf(
+            SelectionItem(
+                Constants.SPEED_SWIPE_STEP_005,
+                R.string.speed_swipe_step_005,
+                R.string.speed_swipe_step_005_description,
+            ),
+            SelectionItem(
+                Constants.SPEED_SWIPE_STEP_010,
+                R.string.speed_swipe_step_010,
+                R.string.speed_swipe_step_010_description,
+            ),
+            SelectionItem(
+                Constants.SPEED_SWIPE_STEP_025,
+                R.string.speed_swipe_step_025,
+                R.string.speed_swipe_step_025_description,
+            ),
+        )
+        speedSwipeStepPreference = singleChoice(Constants.PREF_EXOPLAYER_SPEED_SWIPE_STEP, speedStepOptions) {
+            titleRes = R.string.pref_exoplayer_speed_swipe_step
+            initialSelection = Constants.SPEED_SWIPE_STEP_010
+            enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER && appPreferences.exoPlayerAllowSpeedGesture
+        }
+        val speedSensitivityOptions = listOf(
+            SelectionItem(
+                Constants.SPEED_SWIPE_SENSITIVITY_FAST,
+                R.string.speed_swipe_sensitivity_fast,
+                R.string.speed_swipe_sensitivity_fast_description,
+            ),
+            SelectionItem(
+                Constants.SPEED_SWIPE_SENSITIVITY_MEDIUM,
+                R.string.speed_swipe_sensitivity_medium,
+                R.string.speed_swipe_sensitivity_medium_description,
+            ),
+            SelectionItem(
+                Constants.SPEED_SWIPE_SENSITIVITY_PRECISE,
+                R.string.speed_swipe_sensitivity_precise,
+                R.string.speed_swipe_sensitivity_precise_description,
+            ),
+        )
+        speedSwipeSensitivityPreference = singleChoice(
+            Constants.PREF_EXOPLAYER_SPEED_SWIPE_SENSITIVITY,
+            speedSensitivityOptions,
+        ) {
+            titleRes = R.string.pref_exoplayer_speed_swipe_sensitivity
+            initialSelection = Constants.SPEED_SWIPE_SENSITIVITY_FAST
+            enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER && appPreferences.exoPlayerAllowSpeedGesture
+        }
+        rememberSpeedPreference = checkBox(Constants.PREF_EXOPLAYER_REMEMBER_SPEED) {
+            titleRes = R.string.pref_exoplayer_remember_speed
+            summaryRes = R.string.pref_exoplayer_remember_speed_summary
+            enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
+            defaultValue = true
+            defaultOnCheckedChange { checked ->
+                if (!checked) appPreferences.exoPlayerPlaybackSpeed = 1f
+            }
         }
         directPlayAssPreference = checkBox(Constants.PREF_EXOPLAYER_DIRECT_PLAY_ASS) {
             titleRes = R.string.pref_exoplayer_direct_play_ass

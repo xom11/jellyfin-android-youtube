@@ -50,6 +50,7 @@ import org.jellyfin.mobile.player.source.RemoteJellyfinMediaSource
 import org.jellyfin.mobile.player.ui.DecoderType
 import org.jellyfin.mobile.player.ui.DisplayPreferences
 import org.jellyfin.mobile.player.ui.PlayState
+import org.jellyfin.mobile.player.ui.SpeedSwipeHelper
 import org.jellyfin.mobile.player.ui.playermenuhelper.PlayerMenuHelper
 import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.mobile.utils.Constants.SUPPORTED_VIDEO_PLAYER_PLAYBACK_ACTIONS
@@ -147,6 +148,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
      * Returns the current ExoPlayer instance or null
      */
     val playerOrNull: ExoPlayer? get() = _player.value
+
+    val currentPlaybackSpeed: Float
+        get() = playerOrNull?.playbackParameters?.speed ?: playSpeed
 
     private val playerEventChannel: Channel<PlayerEvent> by inject(named(PLAYER_EVENT_CHANNEL))
 
@@ -283,6 +287,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }.build().apply {
             addListener(this@PlayerViewModel)
             applyDefaultAudioAttributes(C.AUDIO_CONTENT_TYPE_MOVIE)
+            if (appPreferences.exoPlayerRememberSpeed) {
+                val savedSpeed = appPreferences.exoPlayerPlaybackSpeed.coerceIn(
+                    SpeedSwipeHelper.MIN_SPEED,
+                    SpeedSwipeHelper.MAX_SPEED,
+                )
+                playSpeed = savedSpeed
+                playbackParameters = playbackParameters.withSpeed(savedSpeed)
+            }
         }
     }
 
@@ -673,12 +685,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
      *
      * @return true if the speed was changed
      */
-    fun setPlaybackSpeed(speed: Float): Boolean {
+    fun setPlaybackSpeed(speed: Float, persist: Boolean = true): Boolean {
         val player = playerOrNull ?: return false
 
+        val clamped = speed.coerceIn(SpeedSwipeHelper.MIN_SPEED, SpeedSwipeHelper.MAX_SPEED)
         val parameters = player.playbackParameters
-        if (parameters.speed != speed) {
-            player.playbackParameters = parameters.withSpeed(speed)
+        if (parameters.speed != clamped) {
+            player.playbackParameters = parameters.withSpeed(clamped)
+            if (persist) {
+                playSpeed = clamped
+                if (appPreferences.exoPlayerRememberSpeed) {
+                    appPreferences.exoPlayerPlaybackSpeed = clamped
+                }
+            }
             return true
         }
         return false
@@ -686,12 +705,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     fun setPressSpeedUp(isPressing: Boolean, speed: Float): Boolean {
         if (!isPressing) {
-            return setPlaybackSpeed(playSpeed)
+            return setPlaybackSpeed(playSpeed, persist = false)
         }
         val player = playerOrNull ?: return false
         val parameters = player.playbackParameters
         playSpeed = parameters.speed
-        return setPlaybackSpeed(speed)
+        return setPlaybackSpeed(speed, persist = false)
     }
 
     fun stop() {

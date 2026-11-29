@@ -132,6 +132,7 @@ class PlayerMenus(
             }
         }
         speedButton.setOnClickListener {
+            updateSelectedSpeed(fragment.currentPlaybackSpeed)
             fragment.suppressControllerAutoHide(true)
             speedMenu.show()
         }
@@ -304,15 +305,24 @@ class PlayerMenus(
     private fun createSpeedMenu() = PopupMenu(context, speedButton).apply {
         for (step in SPEED_MENU_STEP_MIN..SPEED_MENU_STEP_MAX) {
             val newSpeed = step * SPEED_MENU_STEP_SIZE
-            menu.add(SPEED_MENU_GROUP, step, Menu.NONE, "${newSpeed}x").isChecked = newSpeed == 1f
+            menu.add(SPEED_MENU_GROUP, step, Menu.NONE, SpeedSwipeHelper.formatSpeed(newSpeed))
         }
-        menu.setGroupCheckable(SPEED_MENU_GROUP, true, true)
+        menu.setGroupCheckable(SPEED_MENU_GROUP, true, false)
         setOnMenuItemClickListener { clickedItem: MenuItem ->
-            fragment.onSpeedSelected(clickedItem.itemId * SPEED_MENU_STEP_SIZE).also { success ->
-                if (success) clickedItem.isChecked = true
-            }
+            fragment.onSpeedSelected(clickedItem.itemId * SPEED_MENU_STEP_SIZE)
+            updateSelectedSpeed(fragment.currentPlaybackSpeed)
+            true
         }
         setOnDismissListener(this@PlayerMenus)
+    }
+
+    fun updateSelectedSpeed(speed: Float) {
+        val speedInt = kotlin.math.round(speed * SPEED_SCALE).toInt()
+        val menu = speedMenu.menu
+        for (i in 0 until menu.size) {
+            val item = menu[i]
+            item.isChecked = speedInt == item.itemId * SPEED_MENU_STEP_INT
+        }
     }
 
     private fun createQualityMenu() = PopupMenu(context, qualityButton).apply {
@@ -437,7 +447,9 @@ class PlayerMenus(
         private const val BITRATE_KILO_BIT = 1_000
 
         private const val SPEED_MENU_STEP_SIZE = 0.25f
-        private const val SPEED_MENU_STEP_MIN = 2 // → 0.5x
-        private const val SPEED_MENU_STEP_MAX = 8 // → 2x
+        private const val SPEED_MENU_STEP_INT = 25
+        private const val SPEED_SCALE = 100f
+        private const val SPEED_MENU_STEP_MIN = 1 // → 0.25x
+        private const val SPEED_MENU_STEP_MAX = 16 // → 4.0x
     }
 }

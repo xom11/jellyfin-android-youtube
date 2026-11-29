@@ -1,0 +1,68 @@
+name: Custom Build
+
+on:
+  push:
+    branches:
+      - custom
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Proprietary APKs
+    runs-on: ubuntu-24.04
+    env:
+      JELLYFIN_VERSION: 2.7.3-custom.1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version-file: .tools-versions
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+
+      - name: Run tests, detekt, and lint
+        run: |
+          ./gradlew test detekt lint
+          echo "=== Test XML results ==="
+          find app/build/test-results -name "*.xml" -exec grep -H "<testsuite " {} + || true
+
+      - name: Assemble proprietary debug APK
+        run: ./gradlew assembleProprietaryDebug
+
+      - name: Assemble signed proprietary release APK
+        if: ${{ secrets.KEYSTORE != '' }}
+        env:
+          KEYSTORE_FILE: ${{ github.workspace }}/keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "${{ secrets.KEYSTORE }}" | base64 --decode > keystore.jks
+          ./gradlew assembleProprietaryRelease
+          rm -f keystore.jks
+
+      - name: Clean up keystore on failure
+        if: always()
+        run: rm -f keystore.jks
+
+      - name: Stage APKs
+        run: |
+          mkdir -p build/custom-apks
+          find app/build/outputs/apk/proprietary -name "*.apk" -exec cp {} build/custom-apks/ \;
+          ls -lh build/custom-apks/
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: custom-apks
+          retention-days: 30
+          if-no-files-found: error
+          path: build/custom-apks/

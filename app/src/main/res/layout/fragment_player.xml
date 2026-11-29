@@ -47,6 +47,18 @@
                 android:layout_marginVertical="16dp"
                 tools:srcCompat="@drawable/ic_brightness_white_24dp" />
 
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/gesture_overlay_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:textColor="@android:color/white"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:text="1.2x"
+                tools:visibility="visible" />
+
             <ProgressBar
                 android:id="@+id/gesture_overlay_progress"
                 style="?android:attr/progressBarStyleHorizontal"

@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import org.jellyfin.mobile.downloads.DownloadMethod
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentAction
 import org.jellyfin.mobile.player.mediasegments.toMediaSegmentActionsString
+import org.jellyfin.mobile.player.ui.SpeedSwipeHelper
 import org.jellyfin.mobile.settings.ExternalPlayerPackage
 import org.jellyfin.mobile.settings.VideoPlayerType
 import org.jellyfin.mobile.utils.Constants
@@ -122,6 +123,30 @@ class AppPreferences(context: Context) {
     val exoPlayerAllowHorizontalGesture: Boolean
         get() = sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_ALLOW_HORIZONTAL_GESTURE, true)
 
+    val exoPlayerAllowSpeedGesture: Boolean
+        get() = sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_ALLOW_SPEED_GESTURE, true)
+
+    val exoPlayerSpeedSwipeStep: Int
+        get() = sharedPreferences.getString(Constants.PREF_EXOPLAYER_SPEED_SWIPE_STEP, Constants.SPEED_SWIPE_STEP_010)
+            ?.toIntOrNull()
+            ?: SpeedSwipeHelper.STEP_010
+
+    val exoPlayerSpeedSwipeSensitivityDp: Int
+        get() = sharedPreferences.getString(Constants.PREF_EXOPLAYER_SPEED_SWIPE_SENSITIVITY, Constants.SPEED_SWIPE_SENSITIVITY_FAST)
+            ?.toIntOrNull()
+            ?: DEFAULT_SPEED_SWIPE_SENSITIVITY_DP
+
+    val exoPlayerRememberSpeed: Boolean
+        get() = sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_REMEMBER_SPEED, true)
+
+    var exoPlayerPlaybackSpeed: Float
+        get() = sharedPreferences.getFloat(Constants.PREF_EXOPLAYER_PLAYBACK_SPEED, 1f)
+        set(value) {
+            sharedPreferences.edit {
+                putFloat(Constants.PREF_EXOPLAYER_PLAYBACK_SPEED, value)
+            }
+        }
+
     val exoPlayerDirectPlayAss: Boolean
         get() = sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_DIRECT_PLAY_ASS, false)
 
@@ -132,4 +157,8 @@ class AppPreferences(context: Context) {
     var externalPlayerApp: String
         get() = sharedPreferences.getString(Constants.PREF_EXTERNAL_PLAYER_APP, ExternalPlayerPackage.SYSTEM_DEFAULT)!!
         set(value) = sharedPreferences.edit { putString(Constants.PREF_EXTERNAL_PLAYER_APP, value) }
+
+    companion object {
+        private const val DEFAULT_SPEED_SWIPE_SENSITIVITY_DP = 10
+    }
 }

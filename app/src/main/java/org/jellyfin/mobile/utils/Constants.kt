@@ -39,6 +39,17 @@ object Constants {
     const val PREF_EXOPLAYER_BRIGHTNESS = "pref_exoplayer_brightness"
     const val PREF_EXOPLAYER_ALLOW_BACKGROUND_AUDIO = "pref_exoplayer_allow_background_audio"
     const val PREF_EXOPLAYER_ALLOW_HORIZONTAL_GESTURE = "pref_exoplayer_allow_horizontal_gesture"
+    const val PREF_EXOPLAYER_ALLOW_SPEED_GESTURE = "pref_exoplayer_allow_speed_gesture"
+    const val PREF_EXOPLAYER_SPEED_SWIPE_STEP = "pref_exoplayer_speed_swipe_step"
+    const val PREF_EXOPLAYER_SPEED_SWIPE_SENSITIVITY = "pref_exoplayer_speed_swipe_sensitivity"
+    const val PREF_EXOPLAYER_REMEMBER_SPEED = "pref_exoplayer_remember_speed"
+    const val PREF_EXOPLAYER_PLAYBACK_SPEED = "pref_exoplayer_playback_speed"
+    const val SPEED_SWIPE_STEP_005 = "5"
+    const val SPEED_SWIPE_STEP_010 = "10"
+    const val SPEED_SWIPE_STEP_025 = "25"
+    const val SPEED_SWIPE_SENSITIVITY_FAST = "10"
+    const val SPEED_SWIPE_SENSITIVITY_MEDIUM = "18"
+    const val SPEED_SWIPE_SENSITIVITY_PRECISE = "28"
     const val PREF_EXOPLAYER_DIRECT_PLAY_ASS = "pref_exoplayer_direct_play_ass"
     const val PREF_EXOPLAYER_NETWORK_BUFFER = "pref_exoplayer_network_buffer"
     const val NETWORK_BUFFER_AUTO = "auto"
@@ -110,6 +121,7 @@ object Constants {
     const val CHAPTER_MARKING_UPDATE_DELAY = 1000L
     const val SKIP_MEDIA_SEGMENT_UPDATE_DELAY = 1000L
     const val DEFAULT_CONTROLS_TIMEOUT_MS = 2500
+    const val SWIPE_GESTURE_EXCLUSION_SIZE_TOP = 40
     const val SWIPE_GESTURE_EXCLUSION_SIZE_VERTICAL = 64
     const val DEFAULT_CENTER_OVERLAY_TIMEOUT_MS = 250
     const val SWIPE_GESTURE_EXCLUSION_SIZE_HORIZONTAL = 48
@@ -125,7 +137,7 @@ object Constants {
     const val DOUBLE_TAP_RIPPLE_DURATION_MS = 100L
     const val FULL_SWIPE_RANGE_SCREEN_RATIO = 0.66f
     const val SCREEN_BRIGHTNESS_MAX = 255
-    const val HOLD_SPEEDUP_MULTIPLIER = 3f
+    const val HOLD_SPEEDUP_MULTIPLIER = 2f
     const val ZOOM_SCALE_BASE = 1f
     const val ZOOM_SCALE_THRESHOLD = 0.01f
     val ASPECT_RATIO_16_9 = Rational(16, 9)

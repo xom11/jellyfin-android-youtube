@@ -333,11 +333,16 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         callback.onTrackSelected(viewModel.changeBitrate(bitrate))
     }
 
+    val currentPlaybackSpeed: Float
+        get() = viewModel.currentPlaybackSpeed
+
     /**
      * @return true if the playback speed was changed
      */
     fun onSpeedSelected(speed: Float): Boolean {
-        return viewModel.setPlaybackSpeed(speed)
+        return viewModel.setPlaybackSpeed(speed).also { changed ->
+            if (changed) playerMenus?.updateSelectedSpeed(speed)
+        }
     }
 
     fun onPressSpeedUp(isPressing: Boolean): Boolean {

@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.media.AudioManager
 import android.provider.Settings
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
@@ -38,6 +39,7 @@ class PlayerGestureHelper(
     private val playerView: PlayerView by playerBinding::playerView
     private val gestureIndicatorOverlayLayout: LinearLayout by playerBinding::gestureOverlayLayout
     private val gestureIndicatorOverlayImage: ImageView by playerBinding::gestureOverlayImage
+    private val gestureIndicatorOverlayText: TextView by playerBinding::gestureOverlayText
     private val gestureIndicatorOverlayProgress: ProgressBar by playerBinding::gestureOverlayProgress
     private val seekOverlayLayout: LinearLayout by playerBinding::seekOverlayLayout
     private val seekOverlayImage: ImageView by playerBinding::seekOverlayImage
@@ -80,6 +82,13 @@ class PlayerGestureHelper(
      * Tracks whether a horizontal swipe seek gesture is in progress.
      */
     private var isHorizontalSeeking = false
+
+    /**
+     * Tracks whether a top-zone horizontal swipe speed gesture is in progress.
+     */
+    private var isHorizontalSpeedAdjusting = false
+
+    private var speedScrollAccumulator: SpeedScrollAccumulator? = null
 
     /**
      * Tracks accumulated seek time during horizontal swipe (in milliseconds).
@@ -182,6 +191,8 @@ class PlayerGestureHelper(
                     isOnPressingSpeedUp = true
                     onPressSpeedUp(true)
                 }
+                playerView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                showSpeedOverlay(Constants.HOLD_SPEEDUP_MULTIPLIER)
             }
 
             override fun onScroll(
@@ -192,11 +203,12 @@ class PlayerGestureHelper(
             ): Boolean {
                 if (firstEvent == null) return false
 
-                // Check whether swipe was started in excluded region (vertical)
-                val exclusionSizeVertical = playerView.resources.dip(Constants.SWIPE_GESTURE_EXCLUSION_SIZE_VERTICAL)
+                // Check whether swipe was started in excluded regions (top/bottom edges)
+                val exclusionTop = playerView.resources.dip(Constants.SWIPE_GESTURE_EXCLUSION_SIZE_TOP)
+                val exclusionBottom = playerView.resources.dip(Constants.SWIPE_GESTURE_EXCLUSION_SIZE_VERTICAL)
                 if (
-                    firstEvent.y < exclusionSizeVertical ||
-                    firstEvent.y > playerView.height - exclusionSizeVertical
+                    firstEvent.y < exclusionTop ||
+                    firstEvent.y > playerView.height - exclusionBottom
                 ) {
                     return false
                 }
@@ -211,161 +223,16 @@ class PlayerGestureHelper(
                     else return false
                 }
 
-                // Handle horizontal swipe for seek
-                if (currentGesture == GestureDirection.HORIZONTAL && appPreferences.exoPlayerAllowHorizontalGesture) {
-                    // Check horizontal exclusion zones (edges of screen)
-                    val exclusionSizeHorizontal = playerView.resources.dip(Constants.SWIPE_GESTURE_EXCLUSION_SIZE_HORIZONTAL)
-                    if (
-                        firstEvent.x < exclusionSizeHorizontal ||
-                        firstEvent.x > playerView.width - exclusionSizeHorizontal
-                    ) {
-                        return false
-                    }
-
-                    // Hide vertical overlay
-                    gestureIndicatorOverlayLayout.isVisible = false
-                    gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
-
-                    // Initialize seek start position on first swipe
-                    if (!isHorizontalSeeking) {
-                        val player = playerView.player
-                        if (player != null) {
-                            seekStartPosition = player.currentPosition
-                            mediaDuration = player.duration.coerceAtLeast(0)
-                        }
-                    }
-
-                    isHorizontalSeeking = true
-
-                    // Calculate seek time with non-linear acceleration
-                    // The further you swipe, the faster the seek time increases
-                    val baseSeekDeltaMs = (-distanceX * 1000 / Constants.HORIZONTAL_SWIPE_DISTANCE_PER_SECOND).toLong()
-
-                    // Apply acceleration based on accumulated distance
-                    // Use portrait acceleration (2x) for portrait mode, default for landscape
-                    val accelerationFactor = if (fragment.isLandscape()) {
-                        Constants.SEEK_ACCELERATION_FACTOR
-                    } else {
-                        Constants.SEEK_ACCELERATION_FACTOR_PORTRAIT
-                    }
-                    val currentSeekSeconds = abs(seekTimeAccumulator / 1000f)
-                    val accelerationMultiplier = 1f + (currentSeekSeconds / 30f) * (accelerationFactor - 1f)
-                    val acceleratedSeekDelta = (baseSeekDeltaMs * accelerationMultiplier).toLong()
-
-                    seekTimeAccumulator += acceleratedSeekDelta
-
-                    // Clamp the accumulated seek time to valid range
-                    val minSeek = -seekStartPosition
-                    val maxSeek = if (mediaDuration > 0) mediaDuration - seekStartPosition else Long.MAX_VALUE
-                    // Allow seeking up to media duration (if known). Do not enforce an artificial MAX_SEEK_TIME_MS limit.
-                    seekTimeAccumulator = seekTimeAccumulator.coerceIn(minSeek, maxSeek)
-
-                    // Update the seek overlay with mm:ss format
-                    val totalSeconds = abs(seekTimeAccumulator / 1000)
-                    val minutes = totalSeconds / 60
-                    val seconds = totalSeconds % 60
-                    val timeFormatted = String.format(Locale.US, "%02d:%02d", minutes, seconds)
-                    val seekText = if (seekTimeAccumulator >= 0) "+$timeFormatted" else "-$timeFormatted"
-                    seekOverlayText.text = seekText
-
-                    // Update position text (current position / duration)
-                    val targetPosition = (seekStartPosition + seekTimeAccumulator).coerceIn(0, mediaDuration)
-                    seekPositionText.text = "${formatTime(targetPosition)} / ${formatTime(mediaDuration)}"
-
-                    // Update progress bar
-                    if (mediaDuration > 0) {
-                        seekOverlayProgress.max = 1000
-                        seekOverlayProgress.progress = (targetPosition * 1000 / mediaDuration).toInt()
-                    }
-
-                    // Set appropriate icon based on direction
-                    val iconRes = if (seekTimeAccumulator >= 0) {
-                        R.drawable.ic_fast_forward_black_32dp
-                    } else {
-                        R.drawable.ic_rewind_black_32dp
-                    }
-                    seekOverlayImage.setImageResource(iconRes)
-
-                    seekOverlayLayout.isVisible = true
-                    return true
-                } else if (currentGesture == GestureDirection.HORIZONTAL && !appPreferences.exoPlayerAllowHorizontalGesture) {
-                    // If horizontal gesture is disabled while a gesture was in progress, reset the state
-                    currentGesture = GestureDirection.NONE
-                    isHorizontalSeeking = false
-                    seekTimeAccumulator = 0L
-                    seekStartPosition = 0L
-                    mediaDuration = 0L
-                    seekOverlayLayout.isVisible = false
+                return when (currentGesture) {
+                    GestureDirection.HORIZONTAL -> handleHorizontalSwipe(
+                        firstEvent = firstEvent,
+                        distanceX = distanceX,
+                        exclusionTop = exclusionTop,
+                        exclusionBottom = exclusionBottom,
+                    )
+                    GestureDirection.VERTICAL -> handleVerticalSwipe(firstEvent, distanceY)
+                    GestureDirection.NONE -> false
                 }
-
-
-                if (!appPreferences.exoPlayerAllowSwipeGestures) {
-                    return false
-                }
-                // Handle vertical swipe for brightness/volume (existing logic)
-                if (currentGesture != GestureDirection.VERTICAL) {
-                    return false
-                }
-
-                // Hide horizontal overlay
-                seekOverlayLayout.isVisible = false
-                seekOverlayLayout.removeCallbacks(hideSeekOverlayAction)
-
-                val viewCenterX = playerView.measuredWidth / 2
-
-                // Distance to swipe to go from min to max
-                val distanceFull = playerView.measuredHeight * Constants.FULL_SWIPE_RANGE_SCREEN_RATIO
-                val ratioChange = distanceY / distanceFull
-
-                if (firstEvent.x.toInt() > viewCenterX) {
-                    // Swiping on the right, change volume
-
-                    val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    if (swipeGestureValueTracker == -1f) swipeGestureValueTracker = currentVolume.toFloat()
-
-                    val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val change = ratioChange * maxVolume
-                    swipeGestureValueTracker += change
-
-                    val toSet = swipeGestureValueTracker.toInt().coerceIn(0, maxVolume)
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, toSet, 0)
-
-                    gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_volume_white_24dp)
-                    gestureIndicatorOverlayProgress.max = maxVolume
-                    gestureIndicatorOverlayProgress.progress = toSet
-                } else {
-                    // Swiping on the left, change brightness
-
-                    val window = fragment.requireActivity().window
-                    val brightnessRange = BRIGHTNESS_OVERRIDE_OFF..BRIGHTNESS_OVERRIDE_FULL
-
-                    // Initialize on first swipe
-                    if (swipeGestureValueTracker == -1f) {
-                        val brightness = window.brightness
-                        swipeGestureValueTracker = when (brightness) {
-                            in brightnessRange -> brightness
-                            else -> {
-                                Settings.System.getFloat(
-                                    fragment.requireActivity().contentResolver,
-                                    Settings.System.SCREEN_BRIGHTNESS,
-                                ) / Constants.SCREEN_BRIGHTNESS_MAX
-                            }
-                        }
-                    }
-
-                    swipeGestureValueTracker = (swipeGestureValueTracker + ratioChange).coerceIn(brightnessRange)
-                    window.brightness = swipeGestureValueTracker
-                    if (appPreferences.exoPlayerRememberBrightness) {
-                        appPreferences.exoPlayerBrightness = swipeGestureValueTracker
-                    }
-
-                    gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_brightness_white_24dp)
-                    gestureIndicatorOverlayProgress.max = Constants.PERCENT_MAX
-                    gestureIndicatorOverlayProgress.progress = (swipeGestureValueTracker * Constants.PERCENT_MAX).toInt()
-                }
-
-                gestureIndicatorOverlayLayout.isVisible = true
-                return true
             }
         },
     )
@@ -408,10 +275,16 @@ class PlayerGestureHelper(
                     with(fragment) {
                         onPressSpeedUp(false)
                     }
+                    showSpeedOverlay(fragment.currentPlaybackSpeed)
                 }
 
                 // Handle horizontal seek gesture completion
-                if (event.action == MotionEvent.ACTION_UP && currentGesture == GestureDirection.HORIZONTAL && isHorizontalSeeking && seekTimeAccumulator != 0L) {
+                if (
+                    event.action == MotionEvent.ACTION_UP &&
+                    currentGesture == GestureDirection.HORIZONTAL &&
+                    isHorizontalSeeking &&
+                    seekTimeAccumulator != 0L
+                ) {
                     fragment.onSeekByOffset(seekTimeAccumulator)
                     seekOverlayLayout.apply {
                         removeCallbacks(hideSeekOverlayAction)
@@ -423,6 +296,9 @@ class PlayerGestureHelper(
                 }
                 currentGesture = GestureDirection.NONE
                 isHorizontalSeeking = false
+                isHorizontalSpeedAdjusting = false
+                speedScrollAccumulator?.reset()
+                speedScrollAccumulator = null
                 seekTimeAccumulator = 0L
                 seekStartPosition = 0L
                 mediaDuration = 0L
@@ -441,6 +317,221 @@ class PlayerGestureHelper(
             }
             true
         }
+    }
+
+    private fun handleHorizontalSwipe(
+        firstEvent: MotionEvent,
+        distanceX: Float,
+        exclusionTop: Int,
+        exclusionBottom: Int,
+    ): Boolean {
+        val exclusionSizeHorizontal = playerView.resources.dip(Constants.SWIPE_GESTURE_EXCLUSION_SIZE_HORIZONTAL)
+        if (
+            firstEvent.x < exclusionSizeHorizontal ||
+            firstEvent.x > playerView.width - exclusionSizeHorizontal
+        ) {
+            return false
+        }
+
+        val inTopZone = appPreferences.exoPlayerAllowSpeedGesture && SpeedSwipeHelper.isInTopSpeedZone(
+            startY = firstEvent.y,
+            viewHeight = playerView.height,
+            topExclusionPx = exclusionTop.toFloat(),
+            bottomExclusionPx = exclusionBottom.toFloat(),
+        )
+
+        if (isHorizontalSpeedAdjusting || (!isHorizontalSeeking && inTopZone)) {
+            return handleSpeedSwipe(distanceX)
+        }
+
+        if (appPreferences.exoPlayerAllowHorizontalGesture) {
+            return handleSeekSwipe(distanceX)
+        }
+
+        resetHorizontalGestureState()
+        return false
+    }
+
+    private fun handleSpeedSwipe(distanceX: Float): Boolean {
+        seekOverlayLayout.isVisible = false
+        seekOverlayLayout.removeCallbacks(hideSeekOverlayAction)
+
+        val accumulator = speedScrollAccumulator ?: SpeedScrollAccumulator(
+            playerView.resources.dip(appPreferences.exoPlayerSpeedSwipeSensitivityDp).toFloat().coerceAtLeast(1f),
+        ).also { speedScrollAccumulator = it }
+
+        isHorizontalSpeedAdjusting = true
+        val steps = accumulator.add(-distanceX)
+        if (steps != 0) {
+            val newSpeed = SpeedSwipeHelper.stepSpeed(
+                currentSpeed = fragment.currentPlaybackSpeed,
+                steps = steps,
+                stepInt = appPreferences.exoPlayerSpeedSwipeStep,
+            )
+            fragment.onSpeedSelected(newSpeed)
+            playerView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        showSpeedOverlay(fragment.currentPlaybackSpeed)
+        return true
+    }
+
+    private fun handleSeekSwipe(distanceX: Float): Boolean {
+        // Hide vertical overlay
+        gestureIndicatorOverlayLayout.isVisible = false
+        gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
+
+        // Initialize seek start position on first swipe
+        if (!isHorizontalSeeking) {
+            val player = playerView.player
+            if (player != null) {
+                seekStartPosition = player.currentPosition
+                mediaDuration = player.duration.coerceAtLeast(0)
+            }
+        }
+
+        isHorizontalSeeking = true
+
+        // Calculate seek time with non-linear acceleration
+        // The further you swipe, the faster the seek time increases
+        val baseSeekDeltaMs = (-distanceX * 1000 / Constants.HORIZONTAL_SWIPE_DISTANCE_PER_SECOND).toLong()
+
+        // Apply acceleration based on accumulated distance
+        // Use portrait acceleration (2x) for portrait mode, default for landscape
+        val accelerationFactor = if (fragment.isLandscape()) {
+            Constants.SEEK_ACCELERATION_FACTOR
+        } else {
+            Constants.SEEK_ACCELERATION_FACTOR_PORTRAIT
+        }
+        val currentSeekSeconds = abs(seekTimeAccumulator / 1000f)
+        val accelerationMultiplier = 1f + (currentSeekSeconds / 30f) * (accelerationFactor - 1f)
+        val acceleratedSeekDelta = (baseSeekDeltaMs * accelerationMultiplier).toLong()
+
+        seekTimeAccumulator += acceleratedSeekDelta
+
+        // Clamp the accumulated seek time to valid range
+        val minSeek = -seekStartPosition
+        val maxSeek = if (mediaDuration > 0) mediaDuration - seekStartPosition else Long.MAX_VALUE
+        // Allow seeking up to media duration (if known). Do not enforce an artificial MAX_SEEK_TIME_MS limit.
+        seekTimeAccumulator = seekTimeAccumulator.coerceIn(minSeek, maxSeek)
+
+        // Update the seek overlay with mm:ss format
+        val totalSeconds = abs(seekTimeAccumulator / 1000)
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        val timeFormatted = String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        val seekText = if (seekTimeAccumulator >= 0) "+$timeFormatted" else "-$timeFormatted"
+        seekOverlayText.text = seekText
+
+        // Update position text (current position / duration)
+        val targetPosition = (seekStartPosition + seekTimeAccumulator).coerceIn(0, mediaDuration)
+        seekPositionText.text = "${formatTime(targetPosition)} / ${formatTime(mediaDuration)}"
+
+        // Update progress bar
+        if (mediaDuration > 0) {
+            seekOverlayProgress.max = 1000
+            seekOverlayProgress.progress = (targetPosition * 1000 / mediaDuration).toInt()
+        }
+
+        // Set appropriate icon based on direction
+        val iconRes = if (seekTimeAccumulator >= 0) {
+            R.drawable.ic_fast_forward_black_32dp
+        } else {
+            R.drawable.ic_rewind_black_32dp
+        }
+        seekOverlayImage.setImageResource(iconRes)
+
+        seekOverlayLayout.isVisible = true
+        return true
+    }
+
+    private fun handleVerticalSwipe(firstEvent: MotionEvent, distanceY: Float): Boolean {
+        if (!appPreferences.exoPlayerAllowSwipeGestures) {
+            return false
+        }
+
+        // Hide horizontal overlay
+        seekOverlayLayout.isVisible = false
+        seekOverlayLayout.removeCallbacks(hideSeekOverlayAction)
+        gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
+        gestureIndicatorOverlayText.isVisible = false
+
+        val viewCenterX = playerView.measuredWidth / 2
+
+        // Distance to swipe to go from min to max
+        val distanceFull = playerView.measuredHeight * Constants.FULL_SWIPE_RANGE_SCREEN_RATIO
+        val ratioChange = distanceY / distanceFull
+
+        if (firstEvent.x.toInt() > viewCenterX) {
+            // Swiping on the right, change volume
+
+            val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (swipeGestureValueTracker == -1f) swipeGestureValueTracker = currentVolume.toFloat()
+
+            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val change = ratioChange * maxVolume
+            swipeGestureValueTracker += change
+
+            val toSet = swipeGestureValueTracker.toInt().coerceIn(0, maxVolume)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, toSet, 0)
+
+            gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_volume_white_24dp)
+            gestureIndicatorOverlayProgress.max = maxVolume
+            gestureIndicatorOverlayProgress.progress = toSet
+        } else {
+            // Swiping on the left, change brightness
+
+            val window = fragment.requireActivity().window
+            val brightnessRange = BRIGHTNESS_OVERRIDE_OFF..BRIGHTNESS_OVERRIDE_FULL
+
+            // Initialize on first swipe
+            if (swipeGestureValueTracker == -1f) {
+                val brightness = window.brightness
+                swipeGestureValueTracker = when (brightness) {
+                    in brightnessRange -> brightness
+                    else -> {
+                        Settings.System.getFloat(
+                            fragment.requireActivity().contentResolver,
+                            Settings.System.SCREEN_BRIGHTNESS,
+                        ) / Constants.SCREEN_BRIGHTNESS_MAX
+                    }
+                }
+            }
+
+            swipeGestureValueTracker = (swipeGestureValueTracker + ratioChange).coerceIn(brightnessRange)
+            window.brightness = swipeGestureValueTracker
+            if (appPreferences.exoPlayerRememberBrightness) {
+                appPreferences.exoPlayerBrightness = swipeGestureValueTracker
+            }
+
+            gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_brightness_white_24dp)
+            gestureIndicatorOverlayProgress.max = Constants.PERCENT_MAX
+            gestureIndicatorOverlayProgress.progress = (swipeGestureValueTracker * Constants.PERCENT_MAX).toInt()
+        }
+
+        gestureIndicatorOverlayLayout.isVisible = true
+        return true
+    }
+
+    private fun resetHorizontalGestureState() {
+        currentGesture = GestureDirection.NONE
+        isHorizontalSeeking = false
+        isHorizontalSpeedAdjusting = false
+        speedScrollAccumulator?.reset()
+        speedScrollAccumulator = null
+        seekTimeAccumulator = 0L
+        seekStartPosition = 0L
+        mediaDuration = 0L
+        seekOverlayLayout.isVisible = false
+    }
+
+    private fun showSpeedOverlay(speed: Float) {
+        gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
+        gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_slow_motion_video_white_24dp)
+        gestureIndicatorOverlayText.text = SpeedSwipeHelper.formatSpeed(speed)
+        gestureIndicatorOverlayText.isVisible = true
+        gestureIndicatorOverlayProgress.max = SpeedSwipeHelper.PROGRESS_MAX
+        gestureIndicatorOverlayProgress.progress = SpeedSwipeHelper.speedToProgress(speed)
+        gestureIndicatorOverlayLayout.isVisible = true
     }
 
     fun handleConfiguration(newConfig: Configuration) {
