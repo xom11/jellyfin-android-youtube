@@ -171,6 +171,11 @@
     <string name="speed_swipe_sensitivity_precise_description">Vuốt dài hơn để chỉnh kỹ từng bước (28dp)</string>
     <string name="pref_exoplayer_remember_speed">Ghi nhớ tốc độ phát</string>
     <string name="pref_exoplayer_remember_speed_summary">Giữ nguyên tốc độ phát đã chọn giữa các video</string>
+    <string name="pref_exoplayer_allow_mini_player">Thu nhỏ góc khi quay về</string>
+    <string name="pref_exoplayer_allow_mini_player_summary">Thu nhỏ video vào một góc vẫn phát thay vì thoát hẳn khi vuốt về</string>
+    <string name="mini_player_close">Đóng trình phát thu nhỏ</string>
+    <string name="mini_player_play_pause">Phát hoặc tạm dừng</string>
+    <string name="mini_player_expand">Phóng to video</string>
     <string name="downloads_empty">Chưa có lượt tải xuống nào</string>
     <string name="downloads_empty_description">Bạn có thể tải phim và chương trình truyền hình xuống để xem ngoại tuyến. Tìm biểu tượng tải xuống trên trang chi tiết mặt hàng.</string>
     <string name="download_progress">%1$d%%</string>

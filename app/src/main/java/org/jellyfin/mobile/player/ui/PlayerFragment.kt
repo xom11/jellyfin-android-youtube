@@ -14,21 +14,26 @@ import android.view.OrientationEventListener
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.Toolbar
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.setPadding
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.commit
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.jellyfin.mobile.MainActivity
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.app.AppPreferences
 import org.jellyfin.mobile.databinding.ExoPlayerControlViewBinding
@@ -50,6 +55,7 @@ import org.jellyfin.mobile.utils.extensions.aspectRational
 import org.jellyfin.mobile.utils.extensions.getParcelableCompat
 import org.jellyfin.mobile.utils.extensions.isLandscape
 import org.jellyfin.mobile.utils.extensions.keepScreenOn
+import org.jellyfin.mobile.utils.extensions.requireMainActivity
 import org.jellyfin.mobile.utils.toast
 import org.jellyfin.sdk.model.api.MediaSegmentDto
 import org.jellyfin.sdk.model.api.MediaStream
@@ -76,6 +82,22 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     private lateinit var playerFullscreenHelper: PlayerFullscreenHelper
     lateinit var playerLockScreenHelper: PlayerLockScreenHelper
     lateinit var playerGestureHelper: PlayerGestureHelper
+    private var miniPlayerHelper: MiniPlayerHelper? = null
+
+    var isMinimized: Boolean = false
+        private set
+    private var wasMinimizedBeforePip: Boolean = false
+    private var lastSystemInsets: Insets = Insets.NONE
+
+    private val miniProgressHandler = Handler(Looper.getMainLooper())
+    private val updateMiniProgressRunnable = object : Runnable {
+        override fun run() {
+            if (!isMinimized || _playerBinding == null) return
+            updateMiniProgress()
+            updateMiniPlayPauseIcon()
+            miniProgressHandler.postDelayed(this, MINI_PROGRESS_UPDATE_MS)
+        }
+    }
 
     private val currentVideoStream: MediaStream?
         get() = viewModel.mediaSourceOrNull?.selectedVideoStream
@@ -101,13 +123,16 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             playerView.player = player
             // Automatically close fragment, unless we're in PiP mode
             if (player == null && !(AndroidVersion.isAtLeastN && requireActivity().isInPictureInPictureMode)) {
-                parentFragmentManager.popBackStack()
+                closePlayer()
             }
         }
         viewModel.playerState.observe(this) { playerState ->
             val isPlaying = viewModel.playerOrNull?.isPlaying == true
             requireActivity().window.keepScreenOn = isPlaying
             loadingIndicator.isVisible = playerState == Player.STATE_BUFFERING
+            if (_playerBinding != null) {
+                updateMiniPlayPauseIcon()
+            }
         }
         viewModel.decoderType.observe(this) { type ->
             playerMenus?.updatedSelectedDecoder(type)
@@ -117,7 +142,9 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             requireContext().toast(safeMessage)
         }
         viewModel.queueManager.currentMediaSource.observe(this) { mediaSource ->
-            if (mediaSource.selectedVideoStream?.isLandscape == false) {
+            if (isMinimized) {
+                miniPlayerHelper?.reclamp(currentAspectRatio(), lastSystemInsets)
+            } else if (mediaSource.selectedVideoStream?.isLandscape == false) {
                 // For portrait videos, immediately enable fullscreen
                 playerFullscreenHelper.enableFullscreen()
             } else if (appPreferences.exoPlayerStartLandscapeVideoInLandscape) {
@@ -165,6 +192,13 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
                 AndroidVersion.isAtLeastR -> insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars())
                 else -> insets.getInsets(WindowInsetsCompat.Type.systemBars())
             }
+            lastSystemInsets = systemInsets
+            if (isMinimized) {
+                playerView.setPadding(0)
+                playerOverlay.setPadding(0)
+                miniPlayerHelper?.reclamp(currentAspectRatio(), systemInsets)
+                return@setOnApplyWindowInsetsListener insets
+            }
             if (playerFullscreenHelper.isFullscreen) {
                 playerView.setPadding(0)
                 playerControlsView.updatePadding(
@@ -200,7 +234,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         }
 
         // Handle toolbar back button
-        toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
+        toolbar.setNavigationOnClickListener { handleBackNavigation() }
 
         // Create playback menus
         playerMenus = PlayerMenus(this, playerBinding, playerControlsBinding)
@@ -213,6 +247,23 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
         playerLockScreenHelper = PlayerLockScreenHelper(this, playerBinding, orientationListener)
         playerGestureHelper = PlayerGestureHelper(this, playerBinding, playerLockScreenHelper)
+        miniPlayerHelper = MiniPlayerHelper(
+            playerContainer = requireMainActivity().getPlayerContainer(),
+            miniOverlay = playerBinding.miniPlayerOverlay,
+            onExpand = { expandFromMiniPlayer() },
+            onDismiss = { stopAndClosePlayer() },
+        )
+
+        playerBinding.miniCloseButton.setOnClickListener {
+            stopAndClosePlayer()
+        }
+        playerBinding.miniPlayPauseButton.setOnClickListener {
+            viewModel.togglePlayPause()
+            updateMiniPlayPauseIcon()
+        }
+        playerBinding.miniExpandButton.setOnClickListener {
+            expandFromMiniPlayer()
+        }
 
         // Handle fullscreen switcher
         fullscreenSwitcher.setOnClickListener {
@@ -222,21 +273,29 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
     override fun onStart() {
         super.onStart()
-        orientationListener.enable()
+        if (!isMinimized) {
+            orientationListener.enable()
+        }
     }
 
     override fun onResume() {
         super.onResume()
 
         // When returning from another app, fullscreen mode for landscape orientation has to be set again
-        if (isLandscape()) {
+        if (!isMinimized && isLandscape()) {
             playerFullscreenHelper.enableFullscreen()
         }
 
         // If playback ended during picture in picture we'll return to the main app when PiP is closed
         if (viewModel.playerOrNull == null) {
-            parentFragmentManager.popBackStack()
+            closePlayer()
         }
+    }
+
+    override fun onInterceptBackPressed(): Boolean {
+        if (isMinimized) return false
+        handleBackNavigation()
+        return true
     }
 
     /**
@@ -372,6 +431,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     }
 
     fun onUserLeaveHint() {
+        if (isMinimized && !viewModel.isPlaying) return
         if (AndroidVersion.isAtLeastN && viewModel.playerOrNull != null) {
             requireActivity().enterPictureInPicture()
         }
@@ -405,10 +465,26 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
-        playerView.useController = !isInPictureInPictureMode
         if (isInPictureInPictureMode) {
+            playerView.useController = false
             playerMenus?.dismissPlaybackInfo()
             playerLockScreenHelper.hideUnlockButton()
+            if (isMinimized) {
+                wasMinimizedBeforePip = true
+                miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+                playerBinding.miniPlayerOverlay.isVisible = false
+                miniPlayerHelper?.exitMiniMode()
+            }
+        } else if (wasMinimizedBeforePip) {
+            wasMinimizedBeforePip = false
+            playerView.useController = false
+            playerBinding.miniPlayerOverlay.isVisible = true
+            updateMiniProgress()
+            updateMiniPlayPauseIcon()
+            miniProgressHandler.postDelayed(updateMiniProgressRunnable, MINI_PROGRESS_UPDATE_MS)
+            miniPlayerHelper?.enterMiniMode(currentAspectRatio(), lastSystemInsets)
+        } else {
+            playerView.useController = true
         }
     }
 
@@ -417,8 +493,12 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         Handler(Looper.getMainLooper()).post {
             if (!isAdded) return@post
 
-            updateFullscreenState(newConfig)
-            playerGestureHelper.handleConfiguration(newConfig)
+            if (isMinimized) {
+                miniPlayerHelper?.reclamp(currentAspectRatio(), lastSystemInsets)
+            } else {
+                updateFullscreenState(newConfig)
+                playerGestureHelper.handleConfiguration(newConfig)
+            }
         }
     }
 
@@ -429,6 +509,8 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+        miniPlayerHelper = null
         // Detach player from PlayerView
         playerView.player = null
 
@@ -440,16 +522,160 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
     override fun onDestroy() {
         super.onDestroy()
-        with(requireActivity()) {
-            // Reset screen orientation
+        val hostActivity = activity ?: return
+        val isStillActive = hostActivity.supportFragmentManager.findFragmentById(R.id.player_container) != null
+        if (!isStillActive) {
+            hostActivity.window.keepScreenOn = false
+            (hostActivity as? MainActivity)?.getPlayerContainer()?.let { container ->
+                container.isVisible = false
+                container.layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                container.translationX = 0f
+                container.translationY = 0f
+                container.scaleX = 1f
+                container.scaleY = 1f
+                container.alpha = 1f
+                container.clipToOutline = false
+                container.outlineProvider = null
+                container.elevation = 0f
+            }
+            if (!isMinimized) {
+                hostActivity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                playerFullscreenHelper.disableFullscreen()
+                hostActivity.window.brightness = BRIGHTNESS_OVERRIDE_NONE
+            }
+        }
+    }
+
+    private fun handleBackNavigation() {
+        if (appPreferences.exoPlayerAllowMiniPlayer && viewModel.playerOrNull != null) {
+            minimizeToCorner()
+        } else {
+            stopAndClosePlayer()
+        }
+    }
+
+    fun minimizeToCorner() {
+        if (isMinimized || _playerBinding == null) return
+        isMinimized = true
+
+        playerView.hideController()
+        playerView.useController = false
+        playerMenus?.dismissPlaybackInfo()
+        playerLockScreenHelper.hideUnlockButton()
+        playerBinding.gestureOverlayLayout.isVisible = false
+        playerBinding.seekOverlayLayout.isVisible = false
+        playerBinding.skipSegmentButton.isVisible = false
+
+        playerView.setPadding(0)
+        playerOverlay.setPadding(0)
+        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+
+        orientationListener.disable()
+        requireActivity().apply {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             playerFullscreenHelper.disableFullscreen()
-            // Reset screen brightness
             window.brightness = BRIGHTNESS_OVERRIDE_NONE
         }
+
+        playerBinding.miniPlayerOverlay.isVisible = true
+        updateMiniPlayPauseIcon()
+        updateMiniProgress()
+        miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+        miniProgressHandler.postDelayed(updateMiniProgressRunnable, MINI_PROGRESS_UPDATE_MS)
+        miniPlayerHelper?.enterMiniMode(currentAspectRatio(), lastSystemInsets)
+    }
+
+    fun expandFromMiniPlayer(unpause: Boolean = false) {
+        if (!isMinimized || _playerBinding == null) return
+        isMinimized = false
+
+        miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+        playerBinding.miniPlayerOverlay.isVisible = false
+        miniPlayerHelper?.exitMiniMode()
+
+        playerView.useController = true
+        orientationListener.enable()
+        if (appPreferences.exoPlayerRememberBrightness) {
+            requireActivity().window.brightness = appPreferences.exoPlayerBrightness
+        }
+
+        if (currentVideoStream?.isLandscape == false) {
+            playerFullscreenHelper.enableFullscreen()
+        } else {
+            if (appPreferences.exoPlayerStartLandscapeVideoInLandscape) {
+                requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            updateFullscreenState(resources.configuration)
+        }
+        playerGestureHelper.handleConfiguration(resources.configuration)
+        ViewCompat.requestApplyInsets(playerBinding.root)
+
+        if (unpause && !viewModel.isPlaying) {
+            viewModel.play()
+        }
+    }
+
+    fun stopAndClosePlayer() {
+        viewModel.stop()
+        closePlayer()
+    }
+
+    fun closePlayer() {
+        miniProgressHandler.removeCallbacks(updateMiniProgressRunnable)
+        if (!isAdded || isRemoving) return
+        parentFragmentManager.commit(allowStateLoss = true) {
+            remove(this@PlayerFragment)
+        }
+    }
+
+    fun isPlayingItem(playOptions: PlayOptions): Boolean {
+        val targetId = playOptions.ids.getOrNull(playOptions.startIndex) ?: playOptions.ids.firstOrNull()
+        return viewModel.playerOrNull != null && viewModel.currentItemId != null && viewModel.currentItemId == targetId
+    }
+
+    private fun updateMiniPlayPauseIcon() {
+        val binding = _playerBinding ?: return
+        val iconRes = if (viewModel.isPlaying) {
+            R.drawable.ic_pause_black_42dp
+        } else {
+            R.drawable.ic_play_black_42dp
+        }
+        binding.miniPlayPauseButton.setImageResource(iconRes)
+    }
+
+    private fun updateMiniProgress() {
+        val binding = _playerBinding ?: return
+        val player = viewModel.playerOrNull ?: return
+        val duration = player.duration
+        if (duration > 0) {
+            val progress = ((player.currentPosition * MINI_PROGRESS_MAX) / duration).toInt()
+                .coerceIn(0, MINI_PROGRESS_MAX)
+            binding.miniProgressBar.progress = progress
+        }
+    }
+
+    private fun currentAspectRatio(): Float {
+        val rational = currentVideoStream?.aspectRational
+        if (rational != null && rational.denominator > 0 && rational.numerator > 0) {
+            return rational.toFloat()
+        }
+        val videoSize = viewModel.playerOrNull?.videoSize
+        if (videoSize != null && videoSize.width > 0 && videoSize.height > 0) {
+            return videoSize.width.toFloat() / videoSize.height.toFloat()
+        }
+        return DEFAULT_ASPECT_RATIO
     }
 
     fun setPlayerMenuHelper(menuHelper: PlayerMenuHelper) {
         viewModel.setPlayerMenuHelper(menuHelper)
+    }
+
+    companion object {
+        private const val MINI_PROGRESS_MAX = 1000
+        private const val MINI_PROGRESS_UPDATE_MS = 500L
+        private const val DEFAULT_ASPECT_RATIO = 16f / 9f
     }
 }

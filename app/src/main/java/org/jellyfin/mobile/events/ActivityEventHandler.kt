@@ -15,7 +15,6 @@ import org.jellyfin.mobile.MainActivity
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.bridge.JavascriptCallback
 import org.jellyfin.mobile.downloads.DownloadsFragment
-import org.jellyfin.mobile.player.ui.PlayerFragment
 import org.jellyfin.mobile.player.ui.PlayerFullscreenHelper
 import org.jellyfin.mobile.settings.SettingsFragment
 import org.jellyfin.mobile.utils.Constants
@@ -64,7 +63,7 @@ class ActivityEventHandler(
                     putParcelable(Constants.EXTRA_MEDIA_PLAY_OPTIONS, event.playOptions)
                     putParcelable(Constants.EXTRA_WEB_PREFERENCES, event.preferences)
                 }
-                supportFragmentManager.addFragment<PlayerFragment>(args)
+                launchNativePlayer(args, event.playOptions)
             }
             is ActivityEvent.OpenUrl -> {
                 try {

@@ -91,6 +91,7 @@ import org.koin.core.component.get
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
 import timber.log.Timber
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -151,6 +152,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     val currentPlaybackSpeed: Float
         get() = playerOrNull?.playbackParameters?.speed ?: playSpeed
+
+    val isPlaying: Boolean
+        get() = playerOrNull?.playWhenReady == true
+
+    val currentItemId: UUID?
+        get() = mediaSourceOrNull?.itemId
 
     private val playerEventChannel: Channel<PlayerEvent> by inject(named(PLAYER_EVENT_CHANNEL))
 
@@ -577,6 +584,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     fun pause() {
         playerOrNull?.pause()
+    }
+
+    fun togglePlayPause() {
+        if (isPlaying) pause() else play()
     }
 
     fun rewind() {

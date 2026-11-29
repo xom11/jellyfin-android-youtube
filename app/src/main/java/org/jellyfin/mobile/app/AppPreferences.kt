@@ -147,6 +147,9 @@ class AppPreferences(context: Context) {
             }
         }
 
+    val exoPlayerAllowMiniPlayer: Boolean
+        get() = sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_ALLOW_MINI_PLAYER, true)
+
     val exoPlayerDirectPlayAss: Boolean
         get() = sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_DIRECT_PLAY_ASS, false)
 

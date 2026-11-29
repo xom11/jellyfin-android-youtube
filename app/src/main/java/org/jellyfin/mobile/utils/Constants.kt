@@ -44,6 +44,7 @@ object Constants {
     const val PREF_EXOPLAYER_SPEED_SWIPE_SENSITIVITY = "pref_exoplayer_speed_swipe_sensitivity"
     const val PREF_EXOPLAYER_REMEMBER_SPEED = "pref_exoplayer_remember_speed"
     const val PREF_EXOPLAYER_PLAYBACK_SPEED = "pref_exoplayer_playback_speed"
+    const val PREF_EXOPLAYER_ALLOW_MINI_PLAYER = "pref_exoplayer_allow_mini_player"
     const val SPEED_SWIPE_STEP_005 = "5"
     const val SPEED_SWIPE_STEP_010 = "10"
     const val SPEED_SWIPE_STEP_025 = "25"

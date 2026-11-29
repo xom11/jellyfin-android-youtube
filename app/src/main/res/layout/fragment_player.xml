@@ -11,7 +11,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         app:pause_icon="@drawable/ic_pause_black_42dp"
-        app:play_icon="@drawable/ic_play_black_42dp" />
+        app:play_icon="@drawable/ic_play_black_42dp"
+        app:surface_type="texture_view" />
 
     <View
         android:id="@+id/seek_ripple_overlay"
@@ -171,5 +172,63 @@
             android:textColor="@color/skip_media_segment_text"
             android:textSize="18sp"
             tools:visibility="visible"/>
+    </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/mini_player_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/mini_close_button"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="6dp"
+            android:background="@drawable/mini_player_button_background"
+            android:contentDescription="@string/mini_player_close"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_close_white_24dp" />
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/mini_play_pause_button"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="6dp"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/mini_player_button_background"
+            android:contentDescription="@string/mini_player_play_pause"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_pause_black_42dp"
+            app:tint="@android:color/white" />
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/mini_expand_button"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="6dp"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/mini_player_button_background"
+            android:contentDescription="@string/mini_player_expand"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_fullscreen_enter_white_32dp" />
+
+        <ProgressBar
+            android:id="@+id/mini_progress_bar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_gravity="bottom"
+            android:max="1000"
+            android:progressBackgroundTint="@color/playback_timebar_unplayed"
+            android:progressTint="@color/jellyfin_accent" />
     </FrameLayout>
 </FrameLayout>

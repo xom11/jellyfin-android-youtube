@@ -63,6 +63,7 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
     private lateinit var speedSwipeStepPreference: Preference
     private lateinit var speedSwipeSensitivityPreference: Preference
     private lateinit var rememberSpeedPreference: CheckBoxPreference
+    private lateinit var miniPlayerPreference: CheckBoxPreference
     private lateinit var directPlayAssPreference: Preference
     private lateinit var networkBufferPreference: Preference
     private lateinit var externalPlayerChoicePreference: Preference
@@ -135,6 +136,7 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
                 speedSwipeStepPreference.enabled = selection == VideoPlayerType.EXO_PLAYER && speedGesturePreference.checked
                 speedSwipeSensitivityPreference.enabled = selection == VideoPlayerType.EXO_PLAYER && speedGesturePreference.checked
                 rememberSpeedPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
+                miniPlayerPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 directPlayAssPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 networkBufferPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 externalPlayerChoicePreference.enabled = selection == VideoPlayerType.EXTERNAL_PLAYER
@@ -241,6 +243,12 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
             defaultOnCheckedChange { checked ->
                 if (!checked) appPreferences.exoPlayerPlaybackSpeed = 1f
             }
+        }
+        miniPlayerPreference = checkBox(Constants.PREF_EXOPLAYER_ALLOW_MINI_PLAYER) {
+            titleRes = R.string.pref_exoplayer_allow_mini_player
+            summaryRes = R.string.pref_exoplayer_allow_mini_player_summary
+            enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
+            defaultValue = true
         }
         directPlayAssPreference = checkBox(Constants.PREF_EXOPLAYER_DIRECT_PLAY_ASS) {
             titleRes = R.string.pref_exoplayer_direct_play_ass

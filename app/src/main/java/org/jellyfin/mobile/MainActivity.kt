@@ -9,6 +9,9 @@ import android.os.Bundle
 import android.os.IBinder
 import android.provider.Settings
 import android.view.OrientationEventListener
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -17,7 +20,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.commit
+import androidx.fragment.app.replace
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withStarted
 import kotlinx.coroutines.flow.collectLatest
@@ -25,6 +31,7 @@ import kotlinx.coroutines.launch
 import org.jellyfin.mobile.events.ActivityEventHandler
 import org.jellyfin.mobile.player.cast.Chromecast
 import org.jellyfin.mobile.player.cast.IChromecast
+import org.jellyfin.mobile.player.interaction.PlayOptions
 import org.jellyfin.mobile.player.ui.PlayerFragment
 import org.jellyfin.mobile.setup.ConnectFragment
 import org.jellyfin.mobile.utils.AndroidVersion
@@ -72,6 +79,12 @@ class MainActivity : AppCompatActivity() {
      * If there is no topmost backstack entry, the event will be passed onto the dispatcher's fallback handler.
      */
     private val onBackPressedCallback: OnBackPressedCallback.() -> Unit = callback@{
+        val playerFragment = supportFragmentManager.findFragmentById(R.id.player_container) as? PlayerFragment
+        if (playerFragment != null && playerFragment.onInterceptBackPressed()) {
+            // Player fragment handled back press
+            return@callback
+        }
+
         val currentFragment = supportFragmentManager.findFragmentById(R.id.fragment_container)
         if (currentFragment is BackPressInterceptor && currentFragment.onInterceptBackPressed()) {
             // Top fragment handled back press
@@ -151,6 +164,40 @@ class MainActivity : AppCompatActivity() {
         orientationListener.enable()
     }
 
+    fun getPlayerContainer(): View = findViewById(R.id.player_container)
+
+    fun launchNativePlayer(args: Bundle, playOptions: PlayOptions) {
+        val existing = supportFragmentManager.findFragmentById(R.id.player_container) as? PlayerFragment
+        if (existing != null && existing.isMinimized && existing.isPlayingItem(playOptions)) {
+            existing.expandFromMiniPlayer(unpause = true)
+            return
+        }
+
+        val container = getPlayerContainer()
+        container.isVisible = true
+        container.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        container.translationX = 0f
+        container.translationY = 0f
+        container.scaleX = 1f
+        container.scaleY = 1f
+        container.alpha = 1f
+        container.clipToOutline = false
+        container.outlineProvider = null
+        container.elevation = 0f
+
+        supportFragmentManager.commit(allowStateLoss = true) {
+            replace<PlayerFragment>(R.id.player_container, args = args)
+        }
+    }
+
+    fun closeActivePlayer() {
+        val existing = supportFragmentManager.findFragmentById(R.id.player_container) as? PlayerFragment
+        existing?.closePlayer()
+    }
+
     private fun handleServerState(state: ServerState) {
         with(supportFragmentManager) {
             val currentFragment = findFragmentById(R.id.fragment_container)
@@ -159,6 +206,7 @@ class MainActivity : AppCompatActivity() {
                     // TODO add loading indicator
                 }
                 is ServerState.Unset -> {
+                    closeActivePlayer()
                     if (currentFragment !is ConnectFragment) {
                         replaceFragment<ConnectFragment>()
                     }

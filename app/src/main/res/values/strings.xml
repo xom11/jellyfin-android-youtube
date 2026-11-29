@@ -128,6 +128,11 @@
     <string name="speed_swipe_sensitivity_precise_description">Longer swipe distance per step (28dp)</string>
     <string name="pref_exoplayer_remember_speed">Remember playback speed</string>
     <string name="pref_exoplayer_remember_speed_summary">Keep selected playback speed across videos</string>
+    <string name="pref_exoplayer_allow_mini_player">Mini-player on back</string>
+    <string name="pref_exoplayer_allow_mini_player_summary">Minimize video to a floating corner player when navigating back</string>
+    <string name="mini_player_close">Close mini-player</string>
+    <string name="mini_player_play_pause">Play or pause</string>
+    <string name="mini_player_expand">Expand video</string>
     <string name="pref_exoplayer_direct_play_ass">Allow SSA/ASS subtitles in direct play</string>
     <string name="pref_exoplayer_direct_play_ass_summary">Prevent transcoding and show subtitles with basic styling only. Advanced subtitle styling will not be available if enabled.</string>
     <string name="pref_exoplayer_network_buffer">Playback buffer size</string>
