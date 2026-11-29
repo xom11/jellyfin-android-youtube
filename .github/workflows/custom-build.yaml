@@ -32,22 +32,27 @@ jobs:
         run: |
           ./gradlew test detekt lint
           echo "=== Test XML results ==="
-          find app/build/test-results -name "*.xml" -exec grep -H "<testsuite " {} + || true
+          find app/build/test-results -name "*.xml" -exec grep -H "<testsuite " {} +
+          find app/build/test-results -name "*SpeedSwipeHelperTest*.xml" | grep -q .
 
       - name: Assemble proprietary debug APK
         run: ./gradlew assembleProprietaryDebug
 
       - name: Assemble signed proprietary release APK
-        if: ${{ secrets.KEYSTORE != '' }}
         env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
           KEYSTORE_FILE: ${{ github.workspace }}/keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.KEYSTORE }}" | base64 --decode > keystore.jks
-          ./gradlew assembleProprietaryRelease
-          rm -f keystore.jks
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > keystore.jks
+            ./gradlew assembleProprietaryRelease
+            rm -f keystore.jks
+          else
+            echo "KEYSTORE secret not set; skipping release APK"
+          fi
 
       - name: Clean up keystore on failure
         if: always()
