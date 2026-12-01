@@ -89,6 +89,52 @@
         app:layout_constraintStart_toEndOf="@id/next_chapter_button"
         app:layout_constraintTop_toTopOf="@id/play_pause_container" />
 
+    <LinearLayout
+        android:id="@+id/current_chapter_button"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/chapter_pill_background"
+        android:clickable="true"
+        android:contentDescription="@string/chapters_open"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="4dp"
+        android:visibility="gone"
+        app:layout_constrainedWidth="true"
+        app:layout_constraintBottom_toTopOf="@id/seek_bar_container"
+        app:layout_constraintEnd_toStartOf="@id/exo_duration"
+        app:layout_constraintHorizontal_bias="0"
+        app:layout_constraintStart_toStartOf="@id/exo_position"
+        tools:visibility="visible">
+
+        <View
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:layout_marginEnd="6dp"
+            android:background="@color/playback_timebar_played" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/current_chapter_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@android:color/white"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            tools:text="Mở đầu" />
+
+        <androidx.appcompat.widget.AppCompatImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_marginStart="2dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_chevron_right_white_18dp" />
+    </LinearLayout>
+
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/exo_position"
         android:layout_width="wrap_content"
@@ -111,31 +157,14 @@
         app:layout_constraintEnd_toStartOf="@id/exo_duration"
         app:layout_constraintStart_toEndOf="@id/exo_position">
 
-        <androidx.constraintlayout.widget.ConstraintLayout
-            android:id="@+id/chapter_marking_container"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_marginStart="11dp"
-            android:layout_marginEnd="11dp"
-            android:orientation="horizontal"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent"></androidx.constraintlayout.widget.ConstraintLayout>
-
-        <androidx.media3.ui.DefaultTimeBar
+        <org.jellyfin.mobile.player.ui.ChapterSegmentedTimeBar
             android:id="@+id/exo_progress"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="28dp"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
-            app:played_color="?colorAccent"
-            app:scrubber_color="?colorAccent"
-            app:scrubber_dragged_size="24dp"
-            app:scrubber_enabled_size="16dp"
-            app:unplayed_color="@color/playback_timebar_unplayed" />
+            app:layout_constraintTop_toTopOf="parent" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <androidx.appcompat.widget.AppCompatTextView
@@ -250,12 +279,13 @@
         android:id="@+id/trickplay_container"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:background="#282828"
+        android:layout_marginBottom="6dp"
+        android:background="#E61E2026"
         android:elevation="8dp"
         android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@id/seek_bar_container"
-        app:layout_constraintStart_toStartOf="parent">
+        app:layout_constraintBottom_toTopOf="@id/current_chapter_button"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_goneMarginBottom="8dp">
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/trickplay_thumbnail"
@@ -264,14 +294,14 @@
             android:scaleType="fitXY" />
 
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
             android:orientation="vertical"
             android:paddingStart="8dp"
             android:paddingTop="4dp"
             android:paddingEnd="8dp"
-            android:paddingBottom="8dp">
+            android:paddingBottom="6dp">
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/trickplay_chapter_name"

@@ -15,7 +15,6 @@ import androidx.core.view.get
 import androidx.core.view.isVisible
 import androidx.core.view.size
 import androidx.core.view.updateLayoutParams
-import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.TimeBar
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.databinding.ExoPlayerControlViewBinding
@@ -26,7 +25,7 @@ import org.jellyfin.mobile.player.source.LocalJellyfinMediaSource
 import org.jellyfin.mobile.player.source.RemoteJellyfinMediaSource
 import org.jellyfin.mobile.player.ui.playermenuhelper.PlayerMenuHelper
 import org.jellyfin.mobile.player.ui.playermenuhelper.SkipMediaSegmentButton
-import org.jellyfin.sdk.model.api.ChapterInfo
+import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.sdk.model.api.MediaStream
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -62,8 +61,7 @@ class PlayerMenus(
     private val speedMenu: PopupMenu = createSpeedMenu()
     private val qualityMenu: PopupMenu = createQualityMenu()
     private val decoderMenu: PopupMenu = createDecoderMenu()
-    private val chapterMarkingContainer: ConstraintLayout by playerControlsBinding::chapterMarkingContainer
-    private val exoProgress: DefaultTimeBar by playerControlsBinding::exoProgress
+    private val exoProgress: ChapterSegmentedTimeBar by playerControlsBinding::exoProgress
     private val seekBarContainer: View by playerControlsBinding::seekBarContainer
     private val trickplayContainer: View by playerControlsBinding::trickplayContainer
     private val trickplayThumbnail: AppCompatImageView by playerControlsBinding::trickplayThumbnail
@@ -82,8 +80,15 @@ class PlayerMenus(
         trickplayTime,
     )
 
+    private val chapterSheetHelper = ChapterSheetHelper(
+        fragment = fragment,
+        playerBinding = playerBinding,
+        playerControlsBinding = playerControlsBinding,
+    )
+
     private val playerMenuHelper: PlayerMenuHelper = PlayerMenuHelper(
         skipMediaSegmentButton = SkipMediaSegmentButton(skipSegmentButton, fragment::onSkipMediaSegment),
+        onPlaybackPositionUpdated = chapterSheetHelper::updatePosition,
     )
 
     init {
@@ -160,10 +165,14 @@ class PlayerMenus(
 
         trickplayHelper.onMediaSourceChanged(mediaSource)
 
-        val chapters = mediaSource.item?.chapters
-        updateLayoutConstraints(!chapters.isNullOrEmpty())
-        val runTimeTicks = mediaSource.item?.runTimeTicks
-        setChapterMarkings(chapters, runTimeTicks)
+        val item = mediaSource.item
+        val durationMs = mediaSource.runTime.inWholeMilliseconds.takeIf { it > 0L }
+            ?: item?.runTimeTicks?.div(Constants.TICKS_PER_MILLISECOND)
+            ?: 0L
+        val segments = ChapterTimelineGeometry.normalizeChapters(item?.chapters, durationMs)
+        updateLayoutConstraints(segments.isNotEmpty())
+        exoProgress.setChapters(segments)
+        chapterSheetHelper.setChapters(item?.id, segments)
 
         val videoStream = mediaSource.selectedVideoStream
 
@@ -235,24 +244,6 @@ class PlayerMenus(
             previousChapterButton.isVisible = false
             nextChapterButton.isVisible = false
         }
-    }
-
-    private fun setChapterMarkings(chapters: List<ChapterInfo>?, runTimeTicks: Long?) {
-        chapterMarkingContainer.removeAllViews()
-
-        if (chapters.isNullOrEmpty() || runTimeTicks == null || runTimeTicks <= 0) {
-            playerMenuHelper.chapterMarkings.setMarkings(emptyList())
-            return
-        }
-
-        val chapterMarkings = chapters.map { ch ->
-            val percent = ch.startPositionTicks.toFloat() / runTimeTicks
-            val bias = percent.coerceIn(0f, 1f)
-            val marking = ChapterMarking(context, bias)
-            chapterMarkingContainer.addView(marking.view) // Add view as side effect to avoid another loop
-            marking
-        }
-        playerMenuHelper.chapterMarkings.setMarkings(chapterMarkings)
     }
 
     private fun buildMediaStreamsInfo(
@@ -410,6 +401,13 @@ class PlayerMenus(
 
         val selection = maxStreamingBitrate?.let(menu::findItem) ?: menu[menu.size - 1] // Last element is "auto"
         selection.isChecked = true
+    }
+
+    val isChaptersSheetVisible: Boolean
+        get() = chapterSheetHelper.isSheetVisible
+
+    fun dismissChaptersSheet() {
+        chapterSheetHelper.hide()
     }
 
     fun dismissPlaybackInfo() {

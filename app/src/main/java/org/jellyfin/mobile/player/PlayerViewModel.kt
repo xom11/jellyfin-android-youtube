@@ -35,7 +35,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.mobile.BuildConfig
-import org.jellyfin.mobile.R
 import org.jellyfin.mobile.app.AppPreferences
 import org.jellyfin.mobile.app.PLAYER_EVENT_CHANNEL
 import org.jellyfin.mobile.player.interaction.PlayerEvent
@@ -141,7 +140,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private var playSpeed = 1f
 
     private var progressUpdateJob: Job? = null
-    private var chapterMarkingUpdateJob: Job? = null
+    private var chapterPositionUpdateJob: Job? = null
     private var skipMediaSegmentUpdateJob: Job? = null
     private var fallbackRetryJob: Job? = null
 
@@ -357,17 +356,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         progressUpdateJob?.cancel()
     }
 
-    private fun startChapterMarkingUpdates() {
-        chapterMarkingUpdateJob = viewModelScope.launch {
+    private fun startChapterPositionUpdates() {
+        chapterPositionUpdateJob?.cancel()
+        chapterPositionUpdateJob = viewModelScope.launch {
             while (true) {
-                delay(Constants.CHAPTER_MARKING_UPDATE_DELAY)
-                playerOrNull?.setWatchedChapterMarkings()
+                delay(CHAPTER_POSITION_UPDATE_DELAY_MS)
+                playerOrNull?.updateCurrentChapterPosition()
             }
         }
     }
 
-    private fun stopChapterMarkingUpdates() {
-        chapterMarkingUpdateJob?.cancel()
+    private fun stopChapterPositionUpdates() {
+        chapterPositionUpdateJob?.cancel()
     }
 
     private fun startSkipMediaSegmentUpdates() {
@@ -429,16 +429,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    private fun Player.setWatchedChapterMarkings() {
-        val playbackPosition = currentPosition.milliseconds
-        val chapters = mediaSourceOrNull?.item?.chapters ?: return
-        val startPositions = chapters.map { c -> c.startPositionTicks.ticks }
-        val chapterMarkings = playerMenuHelper?.chapterMarkings?.markings ?: emptyList()
-
-        startPositions.zip(chapterMarkings).forEach { (pos, marking) ->
-            val color = if (playbackPosition >= pos) R.color.jellyfin_accent else R.color.playback_timebar_unplayed
-            marking.setColor(color)
-        }
+    private fun Player.updateCurrentChapterPosition() {
+        playerMenuHelper?.onPlaybackPositionUpdated?.invoke(currentPosition)
     }
 
     private fun Player.updateSkipMediaSegmentButton() {
@@ -602,6 +594,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         playerOrNull?.seekToOffset(offsetMs)
     }
 
+    fun seekTo(positionMs: Long) {
+        playerOrNull?.seekTo(positionMs.coerceAtLeast(0L))
+    }
+
     private fun getCurrentChapterStartPosition(chapters: List<ChapterInfo>, playbackPosition: Duration): Duration? {
         val startPositions = chapters.map { c -> c.startPositionTicks.ticks }
         return startPositions.findLast { pos -> playbackPosition >= pos }
@@ -751,6 +747,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             if (!initialTracksSelected.getAndSet(true)) {
                 trackSelectionHelper.selectInitialTracks()
             }
+            player.updateCurrentChapterPosition()
             mediaSession.isActive = true
             notificationHelper.postNotification()
         }
@@ -758,15 +755,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         // Setup or stop regular progress updates
         if (playbackState == Player.STATE_READY && playWhenReady) {
             startProgressUpdates()
-            if (!playerMenuHelper?.chapterMarkings?.markings.isNullOrEmpty()) {
-                startChapterMarkingUpdates()
+            if (!mediaSourceOrNull?.item?.chapters.isNullOrEmpty()) {
+                startChapterPositionUpdates()
             }
             if (askToSkipMediaSegments.isNotEmpty()) {
                 startSkipMediaSegmentUpdates()
             }
         } else {
             stopProgressUpdates()
-            stopChapterMarkingUpdates()
+            stopChapterPositionUpdates()
             stopSkipMediaSegmentUpdates()
         }
 
@@ -798,7 +795,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         super.onPositionDiscontinuity(oldPosition, newPosition, reason)
-        playerOrNull?.setWatchedChapterMarkings()
+        playerOrNull?.updateCurrentChapterPosition()
         playerOrNull?.updateSkipMediaSegmentButton()
     }
 
@@ -838,5 +835,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     fun setPlayerMenuHelper(menuHelper: PlayerMenuHelper) {
         playerMenuHelper = menuHelper
+    }
+
+    companion object {
+        private const val CHAPTER_POSITION_UPDATE_DELAY_MS = 500L
     }
 }

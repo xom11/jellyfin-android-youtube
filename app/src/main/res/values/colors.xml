@@ -17,6 +17,9 @@
     <color name="playback_controls_background">#60000000</color>
     <color name="playback_info_background">#cc000000</color>
     <color name="playback_timebar_unplayed">#333333</color>
+    <color name="playback_timebar_played">#FF0033</color>
+    <color name="playback_timebar_buffered">#88FFFFFF</color>
+    <color name="playback_timebar_unplayed_youtube">#4DFFFFFF</color>
 
     <!-- Skip Media Segment Button -->
     <color name="skip_media_segment_background">#202124</color>

@@ -194,4 +194,8 @@
     <string name="download_location_not_set_description">Để tải xuống các tệp đa phương tiện, vui lòng chọn thư mục nơi bạn muốn lưu trữ chúng.</string>
     <string name="download_location_inaccessible">Vị trí tải xuống không thể truy cập</string>
     <string name="download_location_inaccessible_description">Vị trí tải xuống đã chọn không còn truy cập được. Vui lòng chọn thư mục khác để tiếp tục tải xuống.</string>
+    <string name="chapters_title">Các đoạn (%1$d)</string>
+    <string name="chapters_close">Đóng danh sách đoạn</string>
+    <string name="chapters_open">Mở danh sách đoạn</string>
+    <string name="chapter_number_fallback">#%1$d</string>
 </resources>

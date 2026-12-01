@@ -205,4 +205,8 @@
     <string name="download_location_not_set_description">To download media, please select a folder where the files should be stored.</string>
     <string name="download_location_inaccessible">Download location inaccessible</string>
     <string name="download_location_inaccessible_description">The selected download location is no longer accessible. Please select a different folder to resume downloads.</string>
+    <string name="chapters_title">Chapters (%1$d)</string>
+    <string name="chapters_close">Close chapters</string>
+    <string name="chapters_open">Open chapters</string>
+    <string name="chapter_number_fallback">#%1$d</string>
 </resources>

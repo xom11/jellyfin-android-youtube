@@ -345,6 +345,10 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
     override fun onInterceptBackPressed(): Boolean {
         if (isMinimized) return false
+        if (playerMenus?.isChaptersSheetVisible == true) {
+            playerMenus?.dismissChaptersSheet()
+            return true
+        }
         handleBackNavigation()
         return true
     }
@@ -411,6 +415,8 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     fun onPreviousChapter() = viewModel.previousChapter()
 
     fun onNextChapter() = viewModel.nextChapter()
+
+    fun onSeekToChapter(positionMs: Long) = viewModel.seekTo(positionMs)
 
     /**
      * @param callback called if track selection was successful and UI needs to be updated
@@ -522,6 +528,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         if (isInPictureInPictureMode) {
             playerView.useController = false
             playerMenus?.dismissPlaybackInfo()
+            playerMenus?.dismissChaptersSheet()
             playerLockScreenHelper.hideUnlockButton()
             if (isMinimized) {
                 wasMinimizedBeforePip = true
@@ -628,6 +635,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         playerView.hideController()
         playerView.useController = false
         playerMenus?.dismissPlaybackInfo()
+        playerMenus?.dismissChaptersSheet()
         playerLockScreenHelper.hideUnlockButton()
         playerBinding.gestureOverlayLayout.isVisible = false
         playerBinding.seekOverlayLayout.isVisible = false
