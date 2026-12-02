@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -64,6 +64,7 @@ jobs:
         run: |
           mkdir -p build/custom-apks
           find app/build/outputs/apk/proprietary -name "*.apk" -exec cp {} build/custom-apks/ \;
+          (cd build/custom-apks && sha256sum *.apk > SHA256SUMS.txt)
           ls -lh build/custom-apks/
 
       - name: Upload APKs
@@ -73,3 +74,40 @@ jobs:
           retention-days: 30
           if-no-files-found: error
           path: build/custom-apks/
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/custom'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${JELLYFIN_VERSION}"
+          cat <<EOF > build/release-notes.md
+          YouTube-style fork of [Jellyfin for Android](https://github.com/jellyfin/jellyfin-android) (based on upstream \`v2.7.3\`).
+
+          ### Highlights
+          - **Floating Corner Mini-Player:** Minimize playback on Back / chevron tap over WebView browsing, snap to bottom corners, swipe down/edge-fling to dismiss, swipe up to expand, and two-finger pinch to resize.
+          - **YouTube-Style Chapters:** Segmented chapter progress bar with boundary haptics, live scrubber preview bubble (Trickplay or chapter thumbnail fallback + chapter title + timestamp), current-chapter pill, and interactive Chapters sheet.
+          - **Morphe / YouTube Playback Speed:** Top-zone horizontal swipe (\`0.25x\`–\`4.0x\`, configurable step & sensitivity), persistent speed across videos, and \`2x\` long-press hold speedup.
+
+          ### APK Guide
+          - **\`*-proprietary-release.apk\` (Recommended):** Signed release build (\`org.jellyfin.mobile\`, includes Chromecast). Uninstall official Jellyfin first if already installed.
+          - **\`*-proprietary-debug.apk\`:** Debug build (\`org.jellyfin.mobile.debug\`) that installs side-by-side alongside official Jellyfin.
+
+          ### SHA-256 Checksums
+          \`\`\`
+          $(cat build/custom-apks/SHA256SUMS.txt)
+          \`\`\`
+
+          See the [README](https://github.com/${GITHUB_REPOSITORY}#readme) for full feature documentation, settings, and Obtainium setup.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/custom-apks/*.apk build/custom-apks/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "$TAG" --notes-file build/release-notes.md --latest
+          else
+            gh release create "$TAG" build/custom-apks/*.apk build/custom-apks/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file build/release-notes.md \
+              --latest
+          fi
