@@ -1,6 +1,7 @@
 package org.jellyfin.mobile.player
 
 import androidx.media3.common.C
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import org.jellyfin.mobile.player.source.ExternalSubtitleStream
 import org.jellyfin.mobile.player.source.JellyfinMediaSource
@@ -74,14 +75,12 @@ class TrackSelectionHelper(
         }
 
         val player = viewModel.playerOrNull ?: return false
-        val embeddedStreamIndex = mediaSource.getEmbeddedStreamIndex(audioStream)
-        val sortedTrackGroups = player.currentTracks.groups.sortedBy { group ->
-            val formatId = group.mediaTrackGroup.getFormat(0).id
-
-            // Sort by format ID, but pad number string with zeroes to ensure proper sorting
-            formatId?.toIntOrNull()?.let { id -> "%05d".format(id) } ?: formatId
-        }
-        val audioGroup = sortedTrackGroups.getOrNull(embeddedStreamIndex) ?: return false
+        val audioGroup = findEmbeddedTrackGroup(
+            currentTracks = player.currentTracks,
+            streams = mediaSource.audioStreams,
+            targetStream = audioStream,
+            trackType = C.TRACK_TYPE_AUDIO,
+        ) ?: return false
 
         return trackSelector.selectTrackByTypeAndGroup(C.TRACK_TYPE_AUDIO, audioGroup.mediaTrackGroup)
     }
@@ -154,9 +153,12 @@ class TrackSelectionHelper(
             }
 
             SubtitleDeliveryMethod.EMBED -> {
-                // For embedded subtitles, we can match by the index of this stream in all embedded streams.
-                val embeddedStreamIndex = mediaSource.getEmbeddedStreamIndex(subtitleStream)
-                val subtitleGroup = player.currentTracks.groups.getOrNull(embeddedStreamIndex) ?: return false
+                val subtitleGroup = findEmbeddedTrackGroup(
+                    currentTracks = player.currentTracks,
+                    streams = mediaSource.subtitleStreams,
+                    targetStream = subtitleStream,
+                    trackType = C.TRACK_TYPE_TEXT,
+                ) ?: return false
 
                 return trackSelector.selectTrackByTypeAndGroup(C.TRACK_TYPE_TEXT, subtitleGroup.mediaTrackGroup)
             }
@@ -193,5 +195,74 @@ class TrackSelectionHelper(
         selectSubtitleTrack(newSubtitleIndex)
         // Media source may have changed by now
         return mediaSourceOrNull?.selectedSubtitleStream != null
+    }
+
+    private fun findEmbeddedTrackGroup(
+        currentTracks: Tracks,
+        streams: List<MediaStream>,
+        targetStream: MediaStream,
+        trackType: Int,
+    ): Tracks.Group? {
+        val embeddedIndex = streams
+            .filterNot { it.isExternal }
+            .indexOfFirst { it === targetStream }
+        return TrackSelectionResolver.findEmbeddedTrack(
+            tracks = currentTracks.toTrackEntries(),
+            trackType = trackType,
+            embeddedTypeIndex = embeddedIndex,
+        )
+    }
+
+    private fun Tracks.toTrackEntries(): List<TrackEntry<Tracks.Group>> = groups.map { group ->
+        val formatId = group.mediaTrackGroup.takeIf { it.length > 0 }?.getFormat(0)?.id
+        TrackEntry(
+            trackType = group.type,
+            formatId = formatId,
+            payload = group,
+        )
+    }
+}
+
+internal data class TrackEntry<T>(
+    val trackType: Int,
+    val formatId: String?,
+    val payload: T,
+)
+
+internal object TrackSelectionResolver {
+    private const val SORT_DIGIT_WIDTH = 10
+    private val DIGITS_REGEX = Regex("\\d+")
+    private val MERGING_PERIOD_PREFIX_REGEX = Regex("^(\\d+:)+")
+    private val EXTERNAL_SUBTITLE_ID_REGEX =
+        Regex("^(?:\\d+:)*${Regex.escape(ExternalSubtitleStream.ID_PREFIX)}\\d+$")
+
+    fun isExternalSubtitleFormatId(formatId: String?): Boolean =
+        formatId != null && EXTERNAL_SUBTITLE_ID_REGEX.matches(formatId)
+
+    /**
+     * Builds a natural-sort key for track format IDs so numeric IDs sort numerically
+     * even when Media3 MergingMediaPeriod prepends "<periodIndex>:" (e.g. "0:1".."0:10").
+     */
+    fun formatIdSortKey(formatId: String?): String? {
+        val raw = formatId?.takeIf { it.isNotBlank() } ?: return null
+        val stripped = raw.replace(MERGING_PERIOD_PREFIX_REGEX, "")
+        if (stripped.isEmpty()) return null
+        return raw.replace(DIGITS_REGEX) { match ->
+            match.value.padStart(SORT_DIGIT_WIDTH, '0')
+        }
+    }
+
+    fun <T> findEmbeddedTrack(
+        tracks: List<TrackEntry<T>>,
+        trackType: Int,
+        embeddedTypeIndex: Int,
+    ): T? {
+        if (embeddedTypeIndex < 0) return null
+        return tracks
+            .asSequence()
+            .filter { it.trackType == trackType && !isExternalSubtitleFormatId(it.formatId) }
+            .sortedWith(compareBy(nullsLast()) { formatIdSortKey(it.formatId) })
+            .elementAtOrNull(embeddedTypeIndex)
+            ?.payload
     }
 }

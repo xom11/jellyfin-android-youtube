@@ -14,7 +14,7 @@ jobs:
     name: Build Proprietary APKs
     runs-on: ubuntu-24.04
     env:
-      JELLYFIN_VERSION: 2.7.3-custom.4
+      JELLYFIN_VERSION: 2.7.3-custom.5
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,7 @@ jobs:
           find app/build/test-results -name "*SpeedSwipeHelperTest*.xml" | grep -q .
           find app/build/test-results -name "*MiniPlayerHelperTest*.xml" | grep -q .
           find app/build/test-results -name "*ChapterTimelineGeometryTest*.xml" | grep -q .
+          find app/build/test-results -name "*TrackSelectionResolverTest*.xml" | grep -q .
 
       - name: Assemble proprietary debug APK
         run: ./gradlew assembleProprietaryDebug
@@ -88,6 +89,7 @@ jobs:
           - **Floating Corner Mini-Player:** Minimize playback on Back / chevron tap over WebView browsing, snap to bottom corners, swipe down/edge-fling to dismiss, swipe up to expand, and two-finger pinch to resize.
           - **YouTube-Style Chapters:** Segmented chapter progress bar with boundary haptics, live scrubber preview bubble (Trickplay or chapter thumbnail fallback + chapter title + timestamp), current-chapter pill, and interactive Chapters sheet.
           - **Morphe / YouTube Playback Speed:** Top-zone horizontal swipe (\`0.25x\`–\`4.0x\`, configurable step & sensitivity), persistent speed across videos, and \`2x\` long-press hold speedup.
+          - **Multi-Audio Track Fix:** Fixed ExoPlayer selecting the wrong audio track when a video has 10+ embedded tracks alongside external subtitles.
 
           ### APK Guide
           - **\`*-proprietary-release.apk\` (Recommended):** Signed release build (\`org.jellyfin.mobile\`, includes Chromecast). Uninstall official Jellyfin first if already installed.
