@@ -64,6 +64,8 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
     private lateinit var speedSwipeSensitivityPreference: Preference
     private lateinit var rememberSpeedPreference: CheckBoxPreference
     private lateinit var miniPlayerPreference: CheckBoxPreference
+    private lateinit var shortsSwipeModePreference: CheckBoxPreference
+    private lateinit var shortsLoopPreference: CheckBoxPreference
     private lateinit var directPlayAssPreference: Preference
     private lateinit var networkBufferPreference: Preference
     private lateinit var externalPlayerChoicePreference: Preference
@@ -137,6 +139,8 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
                 speedSwipeSensitivityPreference.enabled = selection == VideoPlayerType.EXO_PLAYER && speedGesturePreference.checked
                 rememberSpeedPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 miniPlayerPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
+                shortsSwipeModePreference.enabled = selection == VideoPlayerType.EXO_PLAYER
+                shortsLoopPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 directPlayAssPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 networkBufferPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 externalPlayerChoicePreference.enabled = selection == VideoPlayerType.EXTERNAL_PLAYER
@@ -160,6 +164,18 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
             defaultOnCheckedChange { checked ->
                 if (!checked) appPreferences.exoPlayerBrightness = BRIGHTNESS_OVERRIDE_NONE
             }
+        }
+        shortsSwipeModePreference = checkBox(Constants.PREF_EXOPLAYER_SHORTS_SWIPE_MODE) {
+            titleRes = R.string.pref_exoplayer_shorts_swipe_mode
+            summaryRes = R.string.pref_exoplayer_shorts_swipe_mode_summary
+            enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
+            defaultValue = true
+        }
+        shortsLoopPreference = checkBox(Constants.PREF_EXOPLAYER_SHORTS_LOOP) {
+            titleRes = R.string.pref_exoplayer_shorts_loop
+            summaryRes = R.string.pref_exoplayer_shorts_loop_summary
+            enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
+            defaultValue = true
         }
         pressSpeedUpPreference = checkBox(Constants.PREF_EXOPLAYER_ALLOW_PRESS_SPEED_UP) {
             titleRes = R.string.pref_exoplayer_allow_press_speed_up

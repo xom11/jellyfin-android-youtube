@@ -209,4 +209,25 @@
     <string name="chapters_close">Close chapters</string>
     <string name="chapters_open">Open chapters</string>
     <string name="chapter_number_fallback">#%1$d</string>
+    <string name="pref_exoplayer_shorts_swipe_mode">Shorts vertical swipe mode</string>
+    <string name="pref_exoplayer_shorts_swipe_mode_summary">Swipe up/down in the center of portrait Shorts to switch clips while keeping side edges for brightness, volume, and top speed control</string>
+    <string name="pref_exoplayer_shorts_loop">Loop Shorts automatically</string>
+    <string name="pref_exoplayer_shorts_loop_summary">Repeat the current Short when it ends until you swipe or tap Next</string>
+    <string name="shorts_badge_label">SHORTS</string>
+    <string name="shorts_prev_clip">Previous Short</string>
+    <string name="shorts_next_clip">Next Short</string>
+    <string name="shorts_speed_button">Speed</string>
+    <string name="shorts_brightness_button">Bright</string>
+    <string name="shorts_brightness_auto">Auto</string>
+    <string name="shorts_loop_on">Loop</string>
+    <string name="shorts_loop_off">Auto</string>
+    <string name="shorts_more_controls">Controls</string>
+    <string name="shorts_swipe_hint_next">Release for next Short</string>
+    <string name="shorts_swipe_hint_prev">Release for previous Short</string>
+    <string name="shorts_swipe_hint_first">Already at first Short</string>
+    <string name="shorts_swipe_hint_last">Already at last Short</string>
+    <string name="shorts_adjust_decrease">Decrease</string>
+    <string name="shorts_adjust_increase">Increase</string>
+    <string name="shorts_adjust_reset">Tap value to reset</string>
+    <string name="shorts_queue_counter">%1$d / %2$d</string>
 </resources>

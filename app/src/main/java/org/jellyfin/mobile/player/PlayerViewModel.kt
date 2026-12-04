@@ -49,6 +49,7 @@ import org.jellyfin.mobile.player.source.RemoteJellyfinMediaSource
 import org.jellyfin.mobile.player.ui.DecoderType
 import org.jellyfin.mobile.player.ui.DisplayPreferences
 import org.jellyfin.mobile.player.ui.PlayState
+import org.jellyfin.mobile.player.ui.ShortsDetector
 import org.jellyfin.mobile.player.ui.SpeedSwipeHelper
 import org.jellyfin.mobile.player.ui.playermenuhelper.PlayerMenuHelper
 import org.jellyfin.mobile.utils.Constants
@@ -143,6 +144,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private var chapterPositionUpdateJob: Job? = null
     private var skipMediaSegmentUpdateJob: Job? = null
     private var fallbackRetryJob: Job? = null
+    private var shortsSwitchJob: Job? = null
+    private var playedMarkedItemId: UUID? = null
 
     /**
      * Returns the current ExoPlayer instance or null
@@ -157,6 +160,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     val currentItemId: UUID?
         get() = mediaSourceOrNull?.itemId
+
+    val isCurrentItemShort: Boolean
+        get() = ShortsDetector.isShort(mediaSourceOrNull)
 
     private val playerEventChannel: Channel<PlayerEvent> by inject(named(PLAYER_EVENT_CHANNEL))
 
@@ -335,9 +341,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
         mediaSession.setMetadata(jellyfinMediaSource.toMediaMetadata())
 
+        if (playedMarkedItemId != jellyfinMediaSource.itemId) {
+            playedMarkedItemId = null
+        }
+
         if (jellyfinMediaSource is RemoteJellyfinMediaSource) {
             viewModelScope.launch {
                 player.reportPlaybackStart(jellyfinMediaSource)
+            }
+        }
+        if (ShortsDetector.isShort(jellyfinMediaSource)) {
+            viewModelScope.launch {
+                queueManager.populateSiblingShortsIfNeeded(jellyfinMediaSource)
             }
         }
     }
@@ -663,6 +678,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
+    fun skipToPreviousImmediate(): Boolean {
+        if (!queueManager.hasPrevious()) return false
+        shortsSwitchJob?.cancel()
+        shortsSwitchJob = viewModelScope.launch {
+            queueManager.previous(startTime = Duration.ZERO)
+        }
+        return true
+    }
+
+    fun skipToNextImmediate(): Boolean {
+        if (!queueManager.hasNext()) return false
+        shortsSwitchJob?.cancel()
+        shortsSwitchJob = viewModelScope.launch {
+            queueManager.next(startTime = Duration.ZERO)
+        }
+        return true
+    }
+
     fun skipMediaSegment(mediaSegmentDto: MediaSegmentDto?) {
         val player = playerOrNull ?: return
         val mediaSegment = mediaSegmentDto ?: return
@@ -784,12 +817,38 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                     player.reportPlaybackState()
                 }
                 Player.STATE_ENDED -> {
-                    reportPlaybackStop()
-                    if (!autoPlayNextEpisodeEnabled || !queueManager.next()) {
-                        releasePlayer()
+                    handlePlaybackEnded(player)
+                }
+            }
+        }
+    }
+
+    private suspend fun handlePlaybackEnded(player: ExoPlayer) {
+        val mediaSource = mediaSourceOrNull
+        if (appPreferences.exoPlayerShortsSwipeMode && ShortsDetector.isShort(mediaSource)) {
+            val itemId = mediaSource?.itemId
+            if (itemId != null && playedMarkedItemId != itemId) {
+                playedMarkedItemId = itemId
+                if (mediaSource is RemoteJellyfinMediaSource) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { playStateApi.markPlayedItem(itemId = itemId) }
                     }
                 }
             }
+            if (appPreferences.exoPlayerShortsLoop || !queueManager.hasNext()) {
+                player.seekTo(0L)
+                player.playWhenReady = true
+                return
+            }
+            reportPlaybackStop()
+            if (!queueManager.next(startTime = Duration.ZERO)) {
+                releasePlayer()
+            }
+            return
+        }
+        reportPlaybackStop()
+        if (!autoPlayNextEpisodeEnabled || !queueManager.next()) {
+            releasePlayer()
         }
     }
 

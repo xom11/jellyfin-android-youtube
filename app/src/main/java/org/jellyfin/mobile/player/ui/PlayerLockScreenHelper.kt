@@ -15,6 +15,7 @@ class PlayerLockScreenHelper(
     private val playerFragment: PlayerFragment,
     private val playerBinding: FragmentPlayerBinding,
     private val orientationListener: OrientationEventListener,
+    private val onLockStateChanged: (Boolean) -> Unit = {},
 ) {
     private val playerView: PlayerView by playerBinding::playerView
     private val unlockScreenButton: ImageButton by playerBinding::unlockScreenButton
@@ -38,6 +39,7 @@ class PlayerLockScreenHelper(
         orientationListener.disable()
         playerFragment.requireActivity().lockOrientation()
         peekUnlockButton()
+        onLockStateChanged(true)
     }
 
     private fun unlockScreen() {
@@ -53,6 +55,7 @@ class PlayerLockScreenHelper(
                 if (!isControllerFullyVisible) showController()
             }
         }
+        onLockStateChanged(false)
     }
 
     fun peekUnlockButton() {

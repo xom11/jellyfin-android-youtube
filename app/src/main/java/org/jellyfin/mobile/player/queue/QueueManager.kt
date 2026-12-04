@@ -24,15 +24,21 @@ import org.jellyfin.mobile.player.source.LocalJellyfinMediaSource
 import org.jellyfin.mobile.player.source.MediaSourceResolver
 import org.jellyfin.mobile.player.source.PlaybackDetails
 import org.jellyfin.mobile.player.source.RemoteJellyfinMediaSource
+import org.jellyfin.mobile.player.ui.ShortsDetector
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.systemApi
 import org.jellyfin.sdk.api.client.extensions.videosApi
 import org.jellyfin.sdk.api.operations.VideosApi
+import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFields
+import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaProtocol
 import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.MediaStreamProtocol
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PlayMethod
+import org.jellyfin.sdk.model.api.SortOrder
 import org.jellyfin.sdk.model.serializer.toUUIDOrNull
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
@@ -40,6 +46,16 @@ import org.koin.core.component.inject
 import timber.log.Timber
 import java.util.UUID
 import kotlin.time.Duration
+
+data class QueuePosition(
+    val index: Int,
+    val total: Int,
+) {
+    val hasPrevious: Boolean
+        get() = total > 0 && index > 0
+    val hasNext: Boolean
+        get() = total > 0 && index < total - 1
+}
 
 class QueueManager(
     private val viewModel: PlayerViewModel,
@@ -53,6 +69,7 @@ class QueueManager(
 
     private var currentQueue: List<UUID> = emptyList()
     private var currentQueueIndex: Int = 0
+    private var siblingShortsFetchedForSession: Boolean = false
 
     private var playbackRetries = 0
     private var lastPlaybackError = 0L
@@ -61,7 +78,21 @@ class QueueManager(
     val currentMediaSource: LiveData<JellyfinMediaSource>
         get() = _currentMediaSource
 
+    private val _queuePosition: MutableLiveData<QueuePosition> = MutableLiveData(QueuePosition(0, 0))
+    val queuePosition: LiveData<QueuePosition>
+        get() = _queuePosition
+
     fun getCurrentMediaSourceOrNull(): JellyfinMediaSource? = currentMediaSource.value
+
+    private fun publishQueuePosition() {
+        val total = when {
+            currentQueue.isNotEmpty() -> currentQueue.size
+            getCurrentMediaSourceOrNull() != null -> 1
+            else -> 0
+        }
+        val index = if (currentQueue.isNotEmpty()) currentQueueIndex.coerceIn(0, currentQueue.lastIndex) else 0
+        _queuePosition.postValue(QueuePosition(index, total))
+    }
 
     /**
      * Handle initial playback options from fragment.
@@ -72,7 +103,9 @@ class QueueManager(
     suspend fun initializePlaybackQueue(playOptions: PlayOptions, preferences: PlayerWebPreferences? = null): PlayerException? {
         currentQueue = playOptions.ids
         currentQueueIndex = playOptions.startIndex
+        siblingShortsFetchedForSession = false
         resetPlaybackFallback()
+        publishQueuePosition()
 
         val itemId = when {
             currentQueue.isNotEmpty() -> currentQueue[currentQueueIndex]
@@ -140,6 +173,7 @@ class QueueManager(
         subtitleStreamIndex?.let { index -> mediaSource.selectSubtitleStream(mediaSource.subtitleStreams[index]) }
 
         _currentMediaSource.value = mediaSource
+        publishQueuePosition()
 
         // Load new media source
         viewModel.load(mediaSource, prepareStreams(mediaSource), playWhenReady)
@@ -180,6 +214,7 @@ class QueueManager(
             }
 
             _currentMediaSource.value = jellyfinMediaSource
+            publishQueuePosition()
 
             // Load new media source
             viewModel.load(jellyfinMediaSource, prepareStreams(jellyfinMediaSource), playWhenReady)
@@ -280,39 +315,96 @@ class QueueManager(
 
     fun hasNext(): Boolean = currentQueue.isNotEmpty() && currentQueueIndex < currentQueue.lastIndex
 
-    suspend fun previous(): Boolean {
+    suspend fun previous(startTime: Duration? = null): Boolean {
         if (!hasPrevious()) return false
 
-        val currentMediaSource = getCurrentMediaSourceOrNull() as? RemoteJellyfinMediaSource ?: return false
-
         resetPlaybackFallback()
-
-        startRemotePlayback(
-            itemId = currentQueue[--currentQueueIndex],
-            mediaSourceId = null,
-            maxStreamingBitrate = currentMediaSource.maxStreamingBitrate,
-        )
-        return true
-    }
-
-    suspend fun next(): Boolean {
-        if (!hasNext()) return false
-
-        resetPlaybackFallback()
+        val targetItemId = currentQueue[--currentQueueIndex]
+        publishQueuePosition()
 
         when (val currentMediaSource = getCurrentMediaSourceOrNull()) {
             is LocalJellyfinMediaSource -> startDownloadPlayback(
-                itemId = currentQueue[++currentQueueIndex],
+                itemId = targetItemId,
+                startTime = startTime,
                 playWhenReady = true,
             )
             is RemoteJellyfinMediaSource -> startRemotePlayback(
-                itemId = currentQueue[++currentQueueIndex],
+                itemId = targetItemId,
                 mediaSourceId = null,
                 maxStreamingBitrate = currentMediaSource.maxStreamingBitrate,
+                startTime = startTime,
             )
-            null -> return false
+            null -> {
+                currentQueueIndex++
+                publishQueuePosition()
+                return false
+            }
         }
         return true
+    }
+
+    suspend fun next(startTime: Duration? = null): Boolean {
+        if (!hasNext()) return false
+
+        resetPlaybackFallback()
+        val targetItemId = currentQueue[++currentQueueIndex]
+        publishQueuePosition()
+
+        when (val currentMediaSource = getCurrentMediaSourceOrNull()) {
+            is LocalJellyfinMediaSource -> startDownloadPlayback(
+                itemId = targetItemId,
+                startTime = startTime,
+                playWhenReady = true,
+            )
+            is RemoteJellyfinMediaSource -> startRemotePlayback(
+                itemId = targetItemId,
+                mediaSourceId = null,
+                maxStreamingBitrate = currentMediaSource.maxStreamingBitrate,
+                startTime = startTime,
+            )
+            null -> {
+                currentQueueIndex--
+                publishQueuePosition()
+                return false
+            }
+        }
+        return true
+    }
+
+    suspend fun populateSiblingShortsIfNeeded(mediaSource: JellyfinMediaSource) {
+        val parentId = (mediaSource as? RemoteJellyfinMediaSource)?.item?.parentId
+        val shouldFetch = currentQueue.size <= 1 &&
+            !siblingShortsFetchedForSession &&
+            parentId != null &&
+            ShortsDetector.isShort(mediaSource)
+        if (!shouldFetch) return
+
+        siblingShortsFetchedForSession = true
+        val items = withContext(Dispatchers.IO) {
+            runCatching {
+                val response by apiClient.itemsApi.getItems(
+                    parentId = parentId,
+                    recursive = false,
+                    includeItemTypes = setOf(BaseItemKind.VIDEO, BaseItemKind.MOVIE, BaseItemKind.EPISODE),
+                    sortBy = listOf(ItemSortBy.DATE_CREATED, ItemSortBy.SORT_NAME),
+                    sortOrder = listOf(SortOrder.DESCENDING),
+                    fields = setOf(ItemFields.MEDIA_SOURCES),
+                    limit = SIBLING_SHORTS_LIMIT,
+                )
+                response.items
+            }.getOrNull()
+        } ?: return
+
+        val ids = items.filter { ShortsDetector.isShort(it) || it.id == mediaSource.itemId }
+            .map { it.id }
+            .distinct()
+            .let { list -> if (mediaSource.itemId in list) list else listOf(mediaSource.itemId) + list }
+        val index = ids.indexOf(mediaSource.itemId)
+        if (ids.size > 1 && index >= 0) {
+            currentQueue = ids
+            currentQueueIndex = index
+            publishQueuePosition()
+        }
     }
 
     /**
@@ -504,5 +596,6 @@ class QueueManager(
     companion object {
         private const val MAX_PLAYBACK_RETRIES = 3
         private const val PLAYBACK_RETRY_RESET_MS = 30_000L
+        private const val SIBLING_SHORTS_LIMIT = 100
     }
 }

@@ -84,9 +84,20 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     lateinit var playerLockScreenHelper: PlayerLockScreenHelper
     lateinit var playerGestureHelper: PlayerGestureHelper
     private var miniPlayerHelper: MiniPlayerHelper? = null
+    private var shortsHudHelper: ShortsHudHelper? = null
 
     var isMinimized: Boolean = false
         private set
+    private var wasInShortsOrientation: Boolean = false
+
+    val isShortsSwipeActive: Boolean
+        get() = !isMinimized && appPreferences.exoPlayerShortsSwipeMode && viewModel.isCurrentItemShort
+
+    val hasPreviousShort: Boolean
+        get() = viewModel.queueManager.hasPrevious()
+
+    val hasNextShort: Boolean
+        get() = viewModel.queueManager.hasNext()
     private var wasMinimizedBeforePip: Boolean = false
     private var lastSystemInsets: Insets = Insets.NONE
     private var miniControlsVisible: Boolean = false
@@ -136,6 +147,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             val isPlaying = viewModel.playerOrNull?.isPlaying == true
             requireActivity().window.keepScreenOn = isPlaying
             loadingIndicator.isVisible = playerState == Player.STATE_BUFFERING
+            shortsHudHelper?.setPlaying(isPlaying)
             if (_playerBinding != null) {
                 updateMiniPlayPauseIcon()
                 if (isMinimized) {
@@ -155,20 +167,49 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             requireContext().toast(safeMessage)
         }
         viewModel.queueManager.currentMediaSource.observe(this) { mediaSource ->
+            val isShort = appPreferences.exoPlayerShortsSwipeMode && ShortsDetector.isShort(mediaSource)
+            val isPhone = resources.configuration.smallestScreenWidthDp < PHONE_MIN_SW_DP
             if (isMinimized) {
                 miniPlayerHelper?.reclamp(currentAspectRatio(), lastSystemInsets)
-            } else if (mediaSource.selectedVideoStream?.isLandscape == false) {
-                // For portrait videos, immediately enable fullscreen
-                playerFullscreenHelper.enableFullscreen()
-            } else if (appPreferences.exoPlayerStartLandscapeVideoInLandscape) {
-                // Auto-switch to landscape for landscape videos if enabled
-                requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                when {
+                    isShort -> {
+                        playerFullscreenHelper.enableFullscreen()
+                        if (isPhone) {
+                            requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                            wasInShortsOrientation = true
+                        }
+                    }
+                    wasInShortsOrientation -> {
+                        wasInShortsOrientation = false
+                        requireActivity().requestedOrientation = when {
+                            mediaSource.selectedVideoStream?.isLandscape != false &&
+                                appPreferences.exoPlayerStartLandscapeVideoInLandscape -> {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            }
+                            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
+                    }
+                    mediaSource.selectedVideoStream?.isLandscape == false -> {
+                        playerFullscreenHelper.enableFullscreen()
+                    }
+                    appPreferences.exoPlayerStartLandscapeVideoInLandscape -> {
+                        requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                }
+                if (_playerBinding != null) {
+                    playerView.controllerAutoShow = !isShort
+                    if (isShort) {
+                        playerView.hideController()
+                    }
+                }
             }
 
             // Update title and player menus
             val title = mediaSource.getName(requireContext())
             toolbar.title = title
             _playerBinding?.miniTitle?.text = title
+            shortsHudHelper?.bindMedia(title, isShort)
             playerMenus?.onQueueItemChanged(mediaSource, viewModel.queueManager.hasNext())
         }
 
@@ -214,13 +255,20 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
                 miniPlayerHelper?.reclamp(currentAspectRatio(), systemInsets)
                 return@setOnApplyWindowInsetsListener insets
             }
+            val safeInsets = Insets.of(
+                max(insets.displayCutout?.safeInsetLeft ?: 0, systemInsets.left),
+                max(insets.displayCutout?.safeInsetTop ?: 0, systemInsets.top),
+                max(insets.displayCutout?.safeInsetRight ?: 0, systemInsets.right),
+                max(insets.displayCutout?.safeInsetBottom ?: 0, systemInsets.bottom),
+            )
+            shortsHudHelper?.applyInsets(safeInsets)
             if (playerFullscreenHelper.isFullscreen) {
                 playerView.setPadding(0)
                 playerControlsView.updatePadding(
-                    left = max(insets.displayCutout?.safeInsetLeft ?: 0, systemInsets.left),
-                    top = max(insets.displayCutout?.safeInsetTop ?: 0, systemInsets.top),
-                    right = max(insets.displayCutout?.safeInsetRight ?: 0, systemInsets.right),
-                    bottom = max(insets.displayCutout?.safeInsetBottom ?: 0, systemInsets.bottom),
+                    left = safeInsets.left,
+                    top = safeInsets.top,
+                    right = safeInsets.right,
+                    bottom = safeInsets.bottom,
                 )
             } else {
                 playerView.updatePadding(
@@ -263,8 +311,38 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         // Disable controller animations
         playerView.setControllerAnimationEnabled(false)
 
-        playerLockScreenHelper = PlayerLockScreenHelper(this, playerBinding, orientationListener)
+        playerLockScreenHelper = PlayerLockScreenHelper(
+            this,
+            playerBinding,
+            orientationListener,
+            onLockStateChanged = { locked -> shortsHudHelper?.setLocked(locked) },
+        )
         playerGestureHelper = PlayerGestureHelper(this, playerBinding, playerLockScreenHelper)
+        shortsHudHelper = ShortsHudHelper(
+            fragment = this,
+            binding = playerBinding,
+            appPreferences = appPreferences,
+            onSwitchPrevious = { viewModel.skipToPreviousImmediate() },
+            onSwitchNext = { viewModel.skipToNextImmediate() },
+            onShowFullControls = { playerView.showController() },
+            currentProgressPromille = {
+                val player = viewModel.playerOrNull
+                val duration = player?.duration ?: 0L
+                if (player != null && duration > 0L) {
+                    ((player.currentPosition * MINI_PROGRESS_MAX) / duration).toInt().coerceIn(0, MINI_PROGRESS_MAX)
+                } else {
+                    0
+                }
+            },
+        )
+        playerView.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibility ->
+                shortsHudHelper?.setControllerVisible(visibility == View.VISIBLE)
+            },
+        )
+        viewModel.queueManager.queuePosition.observe(viewLifecycleOwner) { position ->
+            shortsHudHelper?.bindQueuePosition(position)
+        }
         miniPlayerHelper = MiniPlayerHelper(
             playerContainer = requireMainActivity().getPlayerContainer(),
             miniOverlay = playerBinding.miniPlayerOverlay,
@@ -460,12 +538,27 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             if (changed) {
                 playerMenus?.updateSelectedSpeed(speed)
                 updateMiniSpeedBadge()
+                shortsHudHelper?.refreshSpeed(speed)
             }
         }
     }
 
     fun onPressSpeedUp(isPressing: Boolean): Boolean {
-        return viewModel.setPressSpeedUp(isPressing, Constants.HOLD_SPEEDUP_MULTIPLIER)
+        return viewModel.setPressSpeedUp(isPressing, Constants.HOLD_SPEEDUP_MULTIPLIER).also {
+            shortsHudHelper?.refreshSpeed(currentPlaybackSpeed)
+        }
+    }
+
+    fun onShortsSwipeDrag(rawDeltaY: Float) {
+        shortsHudHelper?.onVerticalDrag(rawDeltaY)
+    }
+
+    fun onShortsSwipeFinish(outcome: ShortsSwipeOutcome) {
+        shortsHudHelper?.onVerticalFinish(outcome)
+    }
+
+    fun onBrightnessChanged() {
+        shortsHudHelper?.refreshBrightness()
     }
 
     fun onDecoderSelected(type: DecoderType) {
@@ -525,6 +618,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
+        shortsHudHelper?.setInPiP(isInPictureInPictureMode)
         if (isInPictureInPictureMode) {
             playerView.useController = false
             playerMenus?.dismissPlaybackInfo()
@@ -582,7 +676,10 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         super.onDestroyView()
         miniProgressHandler.removeCallbacksAndMessages(null)
         miniPlayerHelper = null
+        shortsHudHelper?.release()
+        shortsHudHelper = null
         // Detach player from PlayerView
+        playerView.setControllerVisibilityListener(null as PlayerView.ControllerVisibilityListener?)
         playerView.player = null
 
         // Set binding references to null
@@ -631,7 +728,9 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     fun minimizeToCorner() {
         if (isMinimized || _playerBinding == null) return
         isMinimized = true
+        wasInShortsOrientation = false
 
+        shortsHudHelper?.setMinimized(true)
         playerView.hideController()
         playerView.useController = false
         playerMenus?.dismissPlaybackInfo()
@@ -684,8 +783,20 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         if (appPreferences.exoPlayerRememberBrightness) {
             requireActivity().window.brightness = appPreferences.exoPlayerBrightness
         }
+        shortsHudHelper?.setMinimized(false)
+        shortsHudHelper?.refreshBrightness()
+        shortsHudHelper?.refreshSpeed(currentPlaybackSpeed)
 
-        if (currentVideoStream?.isLandscape == false) {
+        val isShort = isShortsSwipeActive
+        playerView.controllerAutoShow = !isShort
+        if (isShort) {
+            playerView.hideController()
+            playerFullscreenHelper.enableFullscreen()
+            if (resources.configuration.smallestScreenWidthDp < PHONE_MIN_SW_DP) {
+                requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                wasInShortsOrientation = true
+            }
+        } else if (currentVideoStream?.isLandscape == false) {
             playerFullscreenHelper.enableFullscreen()
         } else {
             if (appPreferences.exoPlayerStartLandscapeVideoInLandscape) {
@@ -815,6 +926,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         private const val MINI_CONTROLS_TIMEOUT_MS = 2500L
         private const val MINI_CONTROLS_FADE_MS = 160L
         private const val SPEED_BADGE_EPSILON = 0.01f
+        private const val PHONE_MIN_SW_DP = 600
         private const val DEFAULT_ASPECT_RATIO = 16f / 9f
     }
 }

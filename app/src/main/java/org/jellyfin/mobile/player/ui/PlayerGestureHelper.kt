@@ -7,6 +7,7 @@ import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
 import android.widget.ImageView
@@ -59,6 +60,9 @@ class PlayerGestureHelper(
      * Useful on wide-screen phones to remove black bars from some movies.
      */
     private var isZoomEnabled = false
+    private var activeVerticalZone: VerticalSwipeZone? = null
+    private var shortsDragRawDeltaY = 0f
+    private var velocityTracker: VelocityTracker? = null
 
     /**
      * Tracks a value during a swipe gesture (between multiple onScroll calls).
@@ -261,6 +265,13 @@ class PlayerGestureHelper(
     init {
         @Suppress("ClickableViewAccessibility")
         playerView.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain()?.apply { addMovement(event) }
+            } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                velocityTracker?.addMovement(event)
+            }
+
             if (playerView.useController) {
                 when (event.pointerCount) {
                     1 -> gestureDetector.onTouchEvent(event)
@@ -269,13 +280,35 @@ class PlayerGestureHelper(
             } else {
                 unlockDetector.onTouchEvent(event)
             }
-            if (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                 if (isOnPressingSpeedUp) {
                     isOnPressingSpeedUp = false
                     with(fragment) {
                         onPressSpeedUp(false)
                     }
                     showSpeedOverlay(fragment.currentPlaybackSpeed)
+                }
+
+                if (
+                    currentGesture == GestureDirection.VERTICAL &&
+                    activeVerticalZone == VerticalSwipeZone.CENTER_SHORTS
+                ) {
+                    val velocityY = velocityTracker?.let { tracker ->
+                        tracker.computeCurrentVelocity(VELOCITY_UNITS_PER_SEC)
+                        tracker.yVelocity
+                    } ?: 0f
+                    val outcome = if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        ShortsGestureGeometry.resolveSwipeOutcome(
+                            rawDeltaY = shortsDragRawDeltaY,
+                            velocityYPxPerSec = velocityY,
+                            viewHeight = playerView.height,
+                            hasPrevious = fragment.hasPreviousShort,
+                            hasNext = fragment.hasNextShort,
+                        )
+                    } else {
+                        ShortsSwipeOutcome.CANCEL
+                    }
+                    fragment.onShortsSwipeFinish(outcome)
                 }
 
                 // Handle horizontal seek gesture completion
@@ -295,6 +328,10 @@ class PlayerGestureHelper(
                     }
                 }
                 currentGesture = GestureDirection.NONE
+                activeVerticalZone = null
+                shortsDragRawDeltaY = 0f
+                velocityTracker?.recycle()
+                velocityTracker = null
                 isHorizontalSeeking = false
                 isHorizontalSpeedAdjusting = false
                 speedScrollAccumulator?.reset()
@@ -445,6 +482,22 @@ class PlayerGestureHelper(
     }
 
     private fun handleVerticalSwipe(firstEvent: MotionEvent, distanceY: Float): Boolean {
+        val zone = activeVerticalZone ?: ShortsGestureGeometry.resolveVerticalZone(
+            startX = firstEvent.x,
+            viewWidth = playerView.measuredWidth,
+            shortsSwipeEnabled = fragment.isShortsSwipeActive,
+        ).also { activeVerticalZone = it }
+
+        if (zone == VerticalSwipeZone.CENTER_SHORTS) {
+            shortsDragRawDeltaY -= distanceY
+            seekOverlayLayout.isVisible = false
+            seekOverlayLayout.removeCallbacks(hideSeekOverlayAction)
+            gestureIndicatorOverlayLayout.isVisible = false
+            gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
+            fragment.onShortsSwipeDrag(shortsDragRawDeltaY)
+            return true
+        }
+
         if (!appPreferences.exoPlayerAllowSwipeGestures) {
             return false
         }
@@ -455,13 +508,11 @@ class PlayerGestureHelper(
         gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
         gestureIndicatorOverlayText.isVisible = false
 
-        val viewCenterX = playerView.measuredWidth / 2
-
         // Distance to swipe to go from min to max
         val distanceFull = playerView.measuredHeight * Constants.FULL_SWIPE_RANGE_SCREEN_RATIO
         val ratioChange = distanceY / distanceFull
 
-        if (firstEvent.x.toInt() > viewCenterX) {
+        if (zone == VerticalSwipeZone.RIGHT_VOLUME) {
             // Swiping on the right, change volume
 
             val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -502,6 +553,7 @@ class PlayerGestureHelper(
             if (appPreferences.exoPlayerRememberBrightness) {
                 appPreferences.exoPlayerBrightness = swipeGestureValueTracker
             }
+            fragment.onBrightnessChanged()
 
             gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_brightness_white_24dp)
             gestureIndicatorOverlayProgress.max = Constants.PERCENT_MAX
@@ -555,5 +607,9 @@ class PlayerGestureHelper(
         } else {
             String.format(Locale.US, "%02d:%02d", minutes, seconds)
         }
+    }
+
+    companion object {
+        private const val VELOCITY_UNITS_PER_SEC = 1000
     }
 }

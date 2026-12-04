@@ -198,4 +198,25 @@
     <string name="chapters_close">Đóng danh sách đoạn</string>
     <string name="chapters_open">Mở danh sách đoạn</string>
     <string name="chapter_number_fallback">#%1$d</string>
+    <string name="pref_exoplayer_shorts_swipe_mode">Chế độ vuốt dọc Shorts</string>
+    <string name="pref_exoplayer_shorts_swipe_mode_summary">Vuốt lên/xuống ở giữa màn hình để chuyển clip Shorts, hai cạnh bên giữ chỉnh độ sáng, âm thanh và vùng trên chỉnh tốc độ</string>
+    <string name="pref_exoplayer_shorts_loop">Tự lặp lại Shorts</string>
+    <string name="pref_exoplayer_shorts_loop_summary">Phát lặp lại clip Shorts hiện tại cho tới khi bạn vuốt hoặc bấm sang clip khác</string>
+    <string name="shorts_badge_label">SHORTS</string>
+    <string name="shorts_prev_clip">Short trước</string>
+    <string name="shorts_next_clip">Short tiếp</string>
+    <string name="shorts_speed_button">Tốc độ</string>
+    <string name="shorts_brightness_button">Độ sáng</string>
+    <string name="shorts_brightness_auto">Tự động</string>
+    <string name="shorts_loop_on">Lặp</string>
+    <string name="shorts_loop_off">Kế tiếp</string>
+    <string name="shorts_more_controls">Điều khiển</string>
+    <string name="shorts_swipe_hint_next">Thả để xem Short tiếp theo</string>
+    <string name="shorts_swipe_hint_prev">Thả để xem Short trước</string>
+    <string name="shorts_swipe_hint_first">Đã ở Short đầu tiên</string>
+    <string name="shorts_swipe_hint_last">Đã ở Short cuối cùng</string>
+    <string name="shorts_adjust_decrease">Giảm</string>
+    <string name="shorts_adjust_increase">Tăng</string>
+    <string name="shorts_adjust_reset">Chạm giá trị để đặt lại</string>
+    <string name="shorts_queue_counter">%1$d / %2$d</string>
 </resources>
