@@ -161,6 +161,20 @@ class AppPreferences(context: Context) {
             }
         }
 
+    var exoPlayerAutoPlayNext: Boolean
+        get() = when {
+            sharedPreferences.contains(Constants.PREF_EXOPLAYER_AUTO_PLAY_NEXT) ->
+                sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_AUTO_PLAY_NEXT, false)
+            sharedPreferences.contains(Constants.PREF_EXOPLAYER_SHORTS_LOOP) ->
+                !sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_SHORTS_LOOP, true)
+            else -> false
+        }
+        set(value) {
+            sharedPreferences.edit {
+                putBoolean(Constants.PREF_EXOPLAYER_AUTO_PLAY_NEXT, value)
+            }
+        }
+
     val exoPlayerDirectPlayAss: Boolean
         get() = sharedPreferences.getBoolean(Constants.PREF_EXOPLAYER_DIRECT_PLAY_ASS, false)
 

@@ -3,6 +3,8 @@ package org.jellyfin.mobile.player.ui
 import org.jellyfin.mobile.player.source.JellyfinMediaSource
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.MediaStreamType
+import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Suppress("MagicNumber")
@@ -43,8 +45,14 @@ object ShortsDetector {
 
 enum class VerticalSwipeZone {
     LEFT_BRIGHTNESS,
-    CENTER_SHORTS,
+    CENTER_SWITCH,
     RIGHT_VOLUME,
+}
+
+enum class SwipeAxis {
+    NONE,
+    HORIZONTAL,
+    VERTICAL,
 }
 
 enum class ShortsSwipeOutcome {
@@ -53,27 +61,50 @@ enum class ShortsSwipeOutcome {
     CANCEL,
 }
 
+enum class PlaybackEndAction {
+    AUTO_NEXT,
+    LOOP_CURRENT,
+    STOP_AND_CLOSE,
+}
+
+data class SiblingCandidate(
+    val id: UUID,
+    val isShort: Boolean,
+)
+
 @Suppress("MagicNumber")
 object ShortsGestureGeometry {
     const val SIDE_ZONE_RATIO = 0.25f
-    const val COMMIT_DISTANCE_RATIO = 0.16f
-    const val COMMIT_VELOCITY_PX_PER_SEC = 1100f
+    const val COMMIT_DISTANCE_RATIO = 0.14f
+    const val COMMIT_VELOCITY_PX_PER_SEC = 950f
+    const val FLING_MIN_DISTANCE_RATIO = 0.30f
+    const val HORIZONTAL_LOCK_RATIO = 1.5f
+    const val VERTICAL_LOCK_RATIO = 1.4f
     const val BOUNDARY_DAMPING = 0.28f
     const val BRIGHTNESS_STEP = 0.10f
     private const val MAX_DRAG_RATIO = 0.45f
-    private const val FLING_MIN_DISTANCE_RATIO = 0.35f
     private const val MIN_BRIGHTNESS = 0.01f
     private const val MAX_BRIGHTNESS = 1.0f
 
-    fun resolveVerticalZone(startX: Float, viewWidth: Int, shortsSwipeEnabled: Boolean): VerticalSwipeZone {
-        if (!shortsSwipeEnabled || viewWidth <= 0) {
+    fun resolveSwipeAxis(deltaX: Float, deltaY: Float): SwipeAxis {
+        val absX = abs(deltaX)
+        val absY = abs(deltaY)
+        return when {
+            absX > absY * HORIZONTAL_LOCK_RATIO -> SwipeAxis.HORIZONTAL
+            absY > absX * VERTICAL_LOCK_RATIO -> SwipeAxis.VERTICAL
+            else -> SwipeAxis.NONE
+        }
+    }
+
+    fun resolveVerticalZone(startX: Float, viewWidth: Int, centerSwitchEnabled: Boolean): VerticalSwipeZone {
+        if (!centerSwitchEnabled || viewWidth <= 0) {
             return if (startX > viewWidth / 2f) VerticalSwipeZone.RIGHT_VOLUME else VerticalSwipeZone.LEFT_BRIGHTNESS
         }
         val ratio = startX / viewWidth.toFloat()
         return when {
             ratio < SIDE_ZONE_RATIO -> VerticalSwipeZone.LEFT_BRIGHTNESS
             ratio > 1f - SIDE_ZONE_RATIO -> VerticalSwipeZone.RIGHT_VOLUME
-            else -> VerticalSwipeZone.CENTER_SHORTS
+            else -> VerticalSwipeZone.CENTER_SWITCH
         }
     }
 
@@ -90,6 +121,11 @@ object ShortsGestureGeometry {
         }
         val maxDrag = (viewHeight * MAX_DRAG_RATIO).coerceAtLeast(1f)
         return damped.coerceIn(-maxDrag, maxDrag)
+    }
+
+    fun hasReachedCommitThreshold(rawDeltaY: Float, viewHeight: Int): Boolean {
+        val threshold = (viewHeight * COMMIT_DISTANCE_RATIO).coerceAtLeast(1f)
+        return abs(rawDeltaY) >= threshold
     }
 
     fun resolveSwipeOutcome(
@@ -123,5 +159,46 @@ object ShortsGestureGeometry {
         } else {
             "${(brightness.coerceIn(MIN_BRIGHTNESS, MAX_BRIGHTNESS) * 100f).roundToInt()}%"
         }
+    }
+}
+
+object PlaybackEndPolicy {
+    @Suppress("LongParameterList")
+    fun resolve(
+        isShort: Boolean,
+        shortsModeEnabled: Boolean,
+        autoPlayNextEnabled: Boolean,
+        shortsLoopEnabled: Boolean,
+        serverAutoPlayNextEpisodeEnabled: Boolean,
+        hasNext: Boolean,
+    ): PlaybackEndAction = when {
+        autoPlayNextEnabled && hasNext -> PlaybackEndAction.AUTO_NEXT
+        isShort && shortsModeEnabled && shortsLoopEnabled -> PlaybackEndAction.LOOP_CURRENT
+        !isShort && serverAutoPlayNextEpisodeEnabled && hasNext -> PlaybackEndAction.AUTO_NEXT
+        else -> PlaybackEndAction.STOP_AND_CLOSE
+    }
+}
+
+object QueueSiblingSelector {
+    fun selectQueueIds(
+        currentItemId: UUID,
+        currentIsShort: Boolean,
+        isEpisode: Boolean,
+        candidates: List<SiblingCandidate>,
+    ): List<UUID> {
+        if (candidates.isEmpty()) return listOf(currentItemId)
+        val filtered = when {
+            isEpisode -> candidates
+            currentIsShort -> {
+                val shortsOnly = candidates.filter { it.isShort || it.id == currentItemId }
+                if (shortsOnly.size > 1) shortsOnly else candidates
+            }
+            else -> {
+                val longOnly = candidates.filter { !it.isShort || it.id == currentItemId }
+                if (longOnly.size > 1) longOnly else candidates
+            }
+        }
+        val ids = filtered.map { it.id }.distinct()
+        return if (currentItemId in ids) ids else listOf(currentItemId) + ids
     }
 }

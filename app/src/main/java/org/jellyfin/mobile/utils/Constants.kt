@@ -47,6 +47,7 @@ object Constants {
     const val PREF_EXOPLAYER_ALLOW_MINI_PLAYER = "pref_exoplayer_allow_mini_player"
     const val PREF_EXOPLAYER_SHORTS_SWIPE_MODE = "pref_exoplayer_shorts_swipe_mode"
     const val PREF_EXOPLAYER_SHORTS_LOOP = "pref_exoplayer_shorts_loop"
+    const val PREF_EXOPLAYER_AUTO_PLAY_NEXT = "pref_exoplayer_auto_play_next"
     const val SPEED_SWIPE_STEP_005 = "5"
     const val SPEED_SWIPE_STEP_010 = "10"
     const val SPEED_SWIPE_STEP_025 = "25"

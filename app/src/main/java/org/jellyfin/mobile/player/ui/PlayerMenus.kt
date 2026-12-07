@@ -1,5 +1,6 @@
 package org.jellyfin.mobile.player.ui
 
+import android.content.res.ColorStateList
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -11,12 +12,14 @@ import androidx.annotation.StringRes
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.content.ContextCompat
 import androidx.core.view.get
 import androidx.core.view.isVisible
 import androidx.core.view.size
 import androidx.core.view.updateLayoutParams
 import androidx.media3.ui.TimeBar
 import org.jellyfin.mobile.R
+import org.jellyfin.mobile.app.AppPreferences
 import org.jellyfin.mobile.databinding.ExoPlayerControlViewBinding
 import org.jellyfin.mobile.databinding.FragmentPlayerBinding
 import org.jellyfin.mobile.player.qualityoptions.QualityOptionsProvider
@@ -26,6 +29,7 @@ import org.jellyfin.mobile.player.source.RemoteJellyfinMediaSource
 import org.jellyfin.mobile.player.ui.playermenuhelper.PlayerMenuHelper
 import org.jellyfin.mobile.player.ui.playermenuhelper.SkipMediaSegmentButton
 import org.jellyfin.mobile.utils.Constants
+import org.jellyfin.mobile.utils.toast
 import org.jellyfin.sdk.model.api.MediaStream
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -34,6 +38,7 @@ import java.util.Locale
 /**
  *  Provides a menu UI for audio, subtitle and video stream selection
  */
+@Suppress("TooManyFunctions")
 class PlayerMenus(
     private val fragment: PlayerFragment,
     private val playerBinding: FragmentPlayerBinding,
@@ -42,7 +47,9 @@ class PlayerMenus(
     KoinComponent {
 
     private val context = playerBinding.root.context
+    private val appPreferences: AppPreferences by inject()
     private val qualityOptionsProvider: QualityOptionsProvider by inject()
+    private val autoNextButton: ImageButton by playerControlsBinding::autoNextButton
     private val playPauseContainer: View by playerControlsBinding::playPauseContainer
     private val previousButton: View by playerControlsBinding::previousButton
     private val nextButton: View by playerControlsBinding::nextButton
@@ -155,13 +162,35 @@ class PlayerMenus(
         playbackInfo.setOnClickListener {
             dismissPlaybackInfo()
         }
+        autoNextButton.setOnClickListener {
+            val enabled = fragment.onToggleAutoPlayNext()
+            context.toast(if (enabled) R.string.player_auto_next_on else R.string.player_auto_next_off)
+        }
+        refreshAutoPlayNext()
 
         fragment.setPlayerMenuHelper(playerMenuHelper)
     }
 
+    fun refreshAutoPlayNext() {
+        val enabled = appPreferences.exoPlayerAutoPlayNext
+        autoNextButton.alpha = if (enabled) 1f else AUTO_NEXT_DISABLED_ALPHA
+        val tintColor = ContextCompat.getColor(
+            context,
+            if (enabled) R.color.jellyfin_accent else android.R.color.white,
+        )
+        autoNextButton.imageTintList = ColorStateList.valueOf(tintColor)
+        autoNextButton.contentDescription = context.getString(
+            if (enabled) R.string.player_auto_next_on else R.string.player_auto_next_off,
+        )
+    }
+
+    fun updateQueueNavigation(hasNext: Boolean) {
+        nextButton.isEnabled = hasNext
+    }
+
     fun onQueueItemChanged(mediaSource: JellyfinMediaSource, hasNext: Boolean) {
         // previousButton is always enabled and will rewind if at the start of the queue
-        nextButton.isEnabled = hasNext
+        updateQueueNavigation(hasNext)
 
         trickplayHelper.onMediaSourceChanged(mediaSource)
 
@@ -449,5 +478,6 @@ class PlayerMenus(
         private const val SPEED_SCALE = 100f
         private const val SPEED_MENU_STEP_MIN = 1 // → 0.25x
         private const val SPEED_MENU_STEP_MAX = 16 // → 4.0x
+        private const val AUTO_NEXT_DISABLED_ALPHA = 0.45f
     }
 }

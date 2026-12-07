@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.UUID
 
+@Suppress("MagicNumber")
 class ShortsPlayerHelperTest {
     @Test
     fun `detects portrait short up to 185 seconds and rejects long or landscape videos`() {
@@ -21,45 +23,62 @@ class ShortsPlayerHelperTest {
     }
 
     @Test
-    fun `splits vertical gestures into left brightness, center shorts, and right volume`() {
+    fun `splits vertical gestures into left brightness, center switch, and right volume`() {
         val width = 1000
         assertEquals(
             VerticalSwipeZone.LEFT_BRIGHTNESS,
-            ShortsGestureGeometry.resolveVerticalZone(100f, width, shortsSwipeEnabled = true),
+            ShortsGestureGeometry.resolveVerticalZone(100f, width, centerSwitchEnabled = true),
         )
         assertEquals(
             VerticalSwipeZone.LEFT_BRIGHTNESS,
-            ShortsGestureGeometry.resolveVerticalZone(249f, width, shortsSwipeEnabled = true),
+            ShortsGestureGeometry.resolveVerticalZone(249f, width, centerSwitchEnabled = true),
         )
         assertEquals(
-            VerticalSwipeZone.CENTER_SHORTS,
-            ShortsGestureGeometry.resolveVerticalZone(250f, width, shortsSwipeEnabled = true),
+            VerticalSwipeZone.CENTER_SWITCH,
+            ShortsGestureGeometry.resolveVerticalZone(250f, width, centerSwitchEnabled = true),
         )
         assertEquals(
-            VerticalSwipeZone.CENTER_SHORTS,
-            ShortsGestureGeometry.resolveVerticalZone(750f, width, shortsSwipeEnabled = true),
-        )
-        assertEquals(
-            VerticalSwipeZone.RIGHT_VOLUME,
-            ShortsGestureGeometry.resolveVerticalZone(751f, width, shortsSwipeEnabled = true),
+            VerticalSwipeZone.CENTER_SWITCH,
+            ShortsGestureGeometry.resolveVerticalZone(750f, width, centerSwitchEnabled = true),
         )
         assertEquals(
             VerticalSwipeZone.RIGHT_VOLUME,
-            ShortsGestureGeometry.resolveVerticalZone(950f, width, shortsSwipeEnabled = true),
+            ShortsGestureGeometry.resolveVerticalZone(751f, width, centerSwitchEnabled = true),
+        )
+        assertEquals(
+            VerticalSwipeZone.RIGHT_VOLUME,
+            ShortsGestureGeometry.resolveVerticalZone(950f, width, centerSwitchEnabled = true),
         )
     }
 
     @Test
-    fun `falls back to 50 50 left-right zones when shorts swipe is disabled`() {
+    fun `falls back to 50 50 left-right zones when center switch is disabled`() {
         val width = 1000
         assertEquals(
             VerticalSwipeZone.LEFT_BRIGHTNESS,
-            ShortsGestureGeometry.resolveVerticalZone(400f, width, shortsSwipeEnabled = false),
+            ShortsGestureGeometry.resolveVerticalZone(400f, width, centerSwitchEnabled = false),
         )
         assertEquals(
             VerticalSwipeZone.RIGHT_VOLUME,
-            ShortsGestureGeometry.resolveVerticalZone(600f, width, shortsSwipeEnabled = false),
+            ShortsGestureGeometry.resolveVerticalZone(600f, width, centerSwitchEnabled = false),
         )
+    }
+
+    @Test
+    fun `resolves swipe axis with horizontal, vertical thumb arc, and diagonal deadband`() {
+        assertEquals(SwipeAxis.HORIZONTAL, ShortsGestureGeometry.resolveSwipeAxis(100f, 20f))
+        assertEquals(SwipeAxis.HORIZONTAL, ShortsGestureGeometry.resolveSwipeAxis(-100f, 66f))
+        assertEquals(SwipeAxis.NONE, ShortsGestureGeometry.resolveSwipeAxis(100f, 67f))
+
+        // ~30 degree vertical thumb arc: abs(deltaY)=180 > abs(deltaX)*1.4=140
+        assertEquals(SwipeAxis.VERTICAL, ShortsGestureGeometry.resolveSwipeAxis(100f, 180f))
+        assertEquals(SwipeAxis.VERTICAL, ShortsGestureGeometry.resolveSwipeAxis(-100f, -141f))
+        assertEquals(SwipeAxis.VERTICAL, ShortsGestureGeometry.resolveSwipeAxis(0f, 10f))
+
+        // Diagonal deadband
+        assertEquals(SwipeAxis.NONE, ShortsGestureGeometry.resolveSwipeAxis(100f, 100f))
+        assertEquals(SwipeAxis.NONE, ShortsGestureGeometry.resolveSwipeAxis(100f, 140f))
+        assertEquals(SwipeAxis.NONE, ShortsGestureGeometry.resolveSwipeAxis(0f, 0f))
     }
 
     @Test
@@ -83,6 +102,20 @@ class ShortsPlayerHelperTest {
     }
 
     @Test
+    fun `checks commit distance threshold cleanly`() {
+        val height = 1000
+        assertFalse(ShortsGestureGeometry.hasReachedCommitThreshold(0f, height))
+        assertFalse(ShortsGestureGeometry.hasReachedCommitThreshold(-139f, height))
+        assertTrue(ShortsGestureGeometry.hasReachedCommitThreshold(-140f, height))
+        assertTrue(ShortsGestureGeometry.hasReachedCommitThreshold(140f, height))
+        assertTrue(ShortsGestureGeometry.hasReachedCommitThreshold(220f, height))
+
+        // Coerced minimum 1f when viewHeight <= 0
+        assertFalse(ShortsGestureGeometry.hasReachedCommitThreshold(0.5f, 0))
+        assertTrue(ShortsGestureGeometry.hasReachedCommitThreshold(-1f, 0))
+    }
+
+    @Test
     fun `resolves swipe outcome by distance, velocity fling, and boundary limits`() {
         val height = 1000
         assertEquals(
@@ -91,7 +124,27 @@ class ShortsPlayerHelperTest {
         )
         assertEquals(
             ShortsSwipeOutcome.NEXT,
+            ShortsGestureGeometry.resolveSwipeOutcome(-140f, 0f, height, hasPrevious = true, hasNext = true),
+        )
+        assertEquals(
+            ShortsSwipeOutcome.CANCEL,
+            ShortsGestureGeometry.resolveSwipeOutcome(-139f, 0f, height, hasPrevious = true, hasNext = true),
+        )
+        assertEquals(
+            ShortsSwipeOutcome.NEXT,
             ShortsGestureGeometry.resolveSwipeOutcome(-70f, -1300f, height, hasPrevious = true, hasNext = true),
+        )
+        assertEquals(
+            ShortsSwipeOutcome.NEXT,
+            ShortsGestureGeometry.resolveSwipeOutcome(-45f, -950f, height, hasPrevious = true, hasNext = true),
+        )
+        assertEquals(
+            ShortsSwipeOutcome.CANCEL,
+            ShortsGestureGeometry.resolveSwipeOutcome(-40f, -1300f, height, hasPrevious = true, hasNext = true),
+        )
+        assertEquals(
+            ShortsSwipeOutcome.CANCEL,
+            ShortsGestureGeometry.resolveSwipeOutcome(-70f, -949f, height, hasPrevious = true, hasNext = true),
         )
         assertEquals(
             ShortsSwipeOutcome.PREVIOUS,
@@ -99,7 +152,15 @@ class ShortsPlayerHelperTest {
         )
         assertEquals(
             ShortsSwipeOutcome.PREVIOUS,
+            ShortsGestureGeometry.resolveSwipeOutcome(140f, 0f, height, hasPrevious = true, hasNext = true),
+        )
+        assertEquals(
+            ShortsSwipeOutcome.PREVIOUS,
             ShortsGestureGeometry.resolveSwipeOutcome(70f, 1300f, height, hasPrevious = true, hasNext = true),
+        )
+        assertEquals(
+            ShortsSwipeOutcome.PREVIOUS,
+            ShortsGestureGeometry.resolveSwipeOutcome(45f, 950f, height, hasPrevious = true, hasNext = true),
         )
         assertEquals(
             ShortsSwipeOutcome.CANCEL,
@@ -124,5 +185,179 @@ class ShortsPlayerHelperTest {
 
         assertEquals("Auto", ShortsGestureGeometry.formatBrightnessPercent(0.5f, isAuto = true))
         assertEquals("60%", ShortsGestureGeometry.formatBrightnessPercent(0.6f, isAuto = false))
+    }
+
+    @Test
+    fun `resolves playback end action for shorts when auto-next is enabled`() {
+        assertEquals(
+            PlaybackEndAction.AUTO_NEXT,
+            PlaybackEndPolicy.resolve(
+                isShort = true,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = true,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = false,
+                hasNext = true,
+            ),
+        )
+        assertEquals(
+            PlaybackEndAction.LOOP_CURRENT,
+            PlaybackEndPolicy.resolve(
+                isShort = true,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = true,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = false,
+                hasNext = false,
+            ),
+        )
+        assertEquals(
+            PlaybackEndAction.STOP_AND_CLOSE,
+            PlaybackEndPolicy.resolve(
+                isShort = true,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = true,
+                shortsLoopEnabled = false,
+                serverAutoPlayNextEpisodeEnabled = false,
+                hasNext = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `resolves playback end action for shorts when auto-next is disabled`() {
+        assertEquals(
+            PlaybackEndAction.LOOP_CURRENT,
+            PlaybackEndPolicy.resolve(
+                isShort = true,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = false,
+                hasNext = true,
+            ),
+        )
+        assertEquals(
+            PlaybackEndAction.STOP_AND_CLOSE,
+            PlaybackEndPolicy.resolve(
+                isShort = true,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = false,
+                serverAutoPlayNextEpisodeEnabled = false,
+                hasNext = true,
+            ),
+        )
+        assertEquals(
+            PlaybackEndAction.STOP_AND_CLOSE,
+            PlaybackEndPolicy.resolve(
+                isShort = true,
+                shortsModeEnabled = false,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = true,
+                hasNext = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `resolves playback end action for long videos`() {
+        assertEquals(
+            PlaybackEndAction.AUTO_NEXT,
+            PlaybackEndPolicy.resolve(
+                isShort = false,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = true,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = false,
+                hasNext = true,
+            ),
+        )
+        assertEquals(
+            PlaybackEndAction.AUTO_NEXT,
+            PlaybackEndPolicy.resolve(
+                isShort = false,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = true,
+                hasNext = true,
+            ),
+        )
+        assertEquals(
+            PlaybackEndAction.STOP_AND_CLOSE,
+            PlaybackEndPolicy.resolve(
+                isShort = false,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = false,
+                hasNext = true,
+            ),
+        )
+        assertEquals(
+            PlaybackEndAction.STOP_AND_CLOSE,
+            PlaybackEndPolicy.resolve(
+                isShort = false,
+                shortsModeEnabled = true,
+                autoPlayNextEnabled = true,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = true,
+                hasNext = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `selects sibling queue ids for mixed folders, episodes, deduplication, and missing current id`() {
+        val s1 = UUID.randomUUID()
+        val s2 = UUID.randomUUID()
+        val l1 = UUID.randomUUID()
+        val l2 = UUID.randomUUID()
+        val missing = UUID.randomUUID()
+        val mixed = listOf(
+            SiblingCandidate(s1, isShort = true),
+            SiblingCandidate(l1, isShort = false),
+            SiblingCandidate(s2, isShort = true),
+            SiblingCandidate(l2, isShort = false),
+            SiblingCandidate(s2, isShort = true),
+        )
+
+        assertEquals(
+            listOf(s1, s2),
+            QueueSiblingSelector.selectQueueIds(s1, currentIsShort = true, isEpisode = false, mixed),
+        )
+        assertEquals(
+            listOf(l1, l2),
+            QueueSiblingSelector.selectQueueIds(l1, currentIsShort = false, isEpisode = false, mixed),
+        )
+
+        // Single short in a long folder falls back to all siblings
+        val singleShortFolder = listOf(
+            SiblingCandidate(s1, isShort = true),
+            SiblingCandidate(l1, isShort = false),
+            SiblingCandidate(l2, isShort = false),
+        )
+        assertEquals(
+            listOf(s1, l1, l2),
+            QueueSiblingSelector.selectQueueIds(s1, currentIsShort = true, isEpisode = false, singleShortFolder),
+        )
+
+        // TV Episode preserves full season order regardless of aspect/duration
+        assertEquals(
+            listOf(s1, l1, s2, l2),
+            QueueSiblingSelector.selectQueueIds(s1, currentIsShort = true, isEpisode = true, mixed),
+        )
+
+        // Missing currentItemId safeguard & empty candidate list
+        assertEquals(
+            listOf(missing, l1, l2),
+            QueueSiblingSelector.selectQueueIds(missing, currentIsShort = false, isEpisode = false, mixed),
+        )
+        assertEquals(
+            listOf(missing),
+            QueueSiblingSelector.selectQueueIds(missing, currentIsShort = true, isEpisode = false, emptyList()),
+        )
     }
 }

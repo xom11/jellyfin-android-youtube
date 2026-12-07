@@ -294,22 +294,6 @@
                     android:src="@drawable/ic_add_white_20dp" />
             </LinearLayout>
 
-            <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/shorts_swipe_hint"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="top|center_horizontal"
-                android:layout_marginTop="56dp"
-                android:background="@drawable/shorts_hint_pill_background"
-                android:paddingStart="14dp"
-                android:paddingTop="7dp"
-                android:paddingEnd="14dp"
-                android:paddingBottom="7dp"
-                android:textColor="@android:color/white"
-                android:textSize="13sp"
-                android:visibility="gone"
-                tools:text="Release for next Short" />
-
             <ProgressBar
                 android:id="@+id/shorts_progress_bar"
                 style="?android:attr/progressBarStyleHorizontal"
@@ -321,6 +305,24 @@
                 android:progressBackgroundTint="#33FFFFFF"
                 android:progressTint="#FF0033" />
         </FrameLayout>
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/shorts_swipe_hint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="56dp"
+            android:background="@drawable/shorts_hint_pill_background"
+            android:clickable="false"
+            android:focusable="false"
+            android:paddingStart="14dp"
+            android:paddingTop="7dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="7dp"
+            android:textColor="@android:color/white"
+            android:textSize="13sp"
+            android:visibility="gone"
+            tools:text="Release for next Short" />
 
         <LinearLayout
             android:id="@+id/gesture_overlay_layout"

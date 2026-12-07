@@ -49,6 +49,8 @@ import org.jellyfin.mobile.player.source.RemoteJellyfinMediaSource
 import org.jellyfin.mobile.player.ui.DecoderType
 import org.jellyfin.mobile.player.ui.DisplayPreferences
 import org.jellyfin.mobile.player.ui.PlayState
+import org.jellyfin.mobile.player.ui.PlaybackEndAction
+import org.jellyfin.mobile.player.ui.PlaybackEndPolicy
 import org.jellyfin.mobile.player.ui.ShortsDetector
 import org.jellyfin.mobile.player.ui.SpeedSwipeHelper
 import org.jellyfin.mobile.player.ui.playermenuhelper.PlayerMenuHelper
@@ -349,10 +351,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             viewModelScope.launch {
                 player.reportPlaybackStart(jellyfinMediaSource)
             }
-        }
-        if (ShortsDetector.isShort(jellyfinMediaSource)) {
             viewModelScope.launch {
-                queueManager.populateSiblingShortsIfNeeded(jellyfinMediaSource)
+                if (queueManager.populateSiblingQueueIfNeeded(jellyfinMediaSource)) {
+                    updateMediaSessionPlaybackState()
+                }
             }
         }
     }
@@ -801,14 +803,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
 
         // Update media session
-        var playbackActions = SUPPORTED_VIDEO_PLAYER_PLAYBACK_ACTIONS
-        if (queueManager.hasPrevious()) {
-            playbackActions = playbackActions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        }
-        if (queueManager.hasNext()) {
-            playbackActions = playbackActions or PlaybackState.ACTION_SKIP_TO_NEXT
-        }
-        mediaSession.setPlaybackState(player, playbackActions)
+        updateMediaSessionPlaybackState()
 
         // Force update playback state and position
         viewModelScope.launch {
@@ -823,32 +818,56 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
+    private fun updateMediaSessionPlaybackState() {
+        val player = playerOrNull ?: return
+        var playbackActions = SUPPORTED_VIDEO_PLAYER_PLAYBACK_ACTIONS
+        if (queueManager.hasPrevious()) {
+            playbackActions = playbackActions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        }
+        if (queueManager.hasNext()) {
+            playbackActions = playbackActions or PlaybackState.ACTION_SKIP_TO_NEXT
+        }
+        mediaSession.setPlaybackState(player, playbackActions)
+    }
+
+    private suspend fun markPlayedOnce(mediaSource: JellyfinMediaSource?) {
+        val itemId = mediaSource?.itemId ?: return
+        if (playedMarkedItemId == itemId) return
+        playedMarkedItemId = itemId
+        if (mediaSource is RemoteJellyfinMediaSource) {
+            withContext(Dispatchers.IO) {
+                runCatching { playStateApi.markPlayedItem(itemId = itemId) }
+            }
+        }
+    }
+
     private suspend fun handlePlaybackEnded(player: ExoPlayer) {
         val mediaSource = mediaSourceOrNull
-        if (appPreferences.exoPlayerShortsSwipeMode && ShortsDetector.isShort(mediaSource)) {
-            val itemId = mediaSource?.itemId
-            if (itemId != null && playedMarkedItemId != itemId) {
-                playedMarkedItemId = itemId
-                if (mediaSource is RemoteJellyfinMediaSource) {
-                    withContext(Dispatchers.IO) {
-                        runCatching { playStateApi.markPlayedItem(itemId = itemId) }
-                    }
+        val isShort = ShortsDetector.isShort(mediaSource)
+        val action = PlaybackEndPolicy.resolve(
+            isShort = isShort,
+            shortsModeEnabled = appPreferences.exoPlayerShortsSwipeMode,
+            autoPlayNextEnabled = appPreferences.exoPlayerAutoPlayNext,
+            shortsLoopEnabled = appPreferences.exoPlayerShortsLoop,
+            serverAutoPlayNextEpisodeEnabled = autoPlayNextEpisodeEnabled,
+            hasNext = queueManager.hasNext(),
+        )
+        when (action) {
+            PlaybackEndAction.AUTO_NEXT -> {
+                reportPlaybackStop()
+                if (!queueManager.next(startTime = if (isShort) Duration.ZERO else null)) {
+                    releasePlayer()
                 }
             }
-            if (appPreferences.exoPlayerShortsLoop || !queueManager.hasNext()) {
+            PlaybackEndAction.LOOP_CURRENT -> {
+                markPlayedOnce(mediaSource)
                 player.seekTo(0L)
                 player.playWhenReady = true
-                return
             }
-            reportPlaybackStop()
-            if (!queueManager.next(startTime = Duration.ZERO)) {
+            PlaybackEndAction.STOP_AND_CLOSE -> {
+                reportPlaybackStop()
                 releasePlayer()
             }
-            return
-        }
-        reportPlaybackStop()
-        if (!autoPlayNextEpisodeEnabled || !queueManager.next()) {
-            releasePlayer()
         }
     }
 

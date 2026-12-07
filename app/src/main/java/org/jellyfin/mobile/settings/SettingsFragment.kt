@@ -65,6 +65,7 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
     private lateinit var rememberSpeedPreference: CheckBoxPreference
     private lateinit var miniPlayerPreference: CheckBoxPreference
     private lateinit var shortsSwipeModePreference: CheckBoxPreference
+    private lateinit var autoPlayNextPreference: CheckBoxPreference
     private lateinit var shortsLoopPreference: CheckBoxPreference
     private lateinit var directPlayAssPreference: Preference
     private lateinit var networkBufferPreference: Preference
@@ -140,6 +141,7 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
                 rememberSpeedPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 miniPlayerPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 shortsSwipeModePreference.enabled = selection == VideoPlayerType.EXO_PLAYER
+                autoPlayNextPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 shortsLoopPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 directPlayAssPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
                 networkBufferPreference.enabled = selection == VideoPlayerType.EXO_PLAYER
@@ -170,6 +172,12 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
             summaryRes = R.string.pref_exoplayer_shorts_swipe_mode_summary
             enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
             defaultValue = true
+        }
+        autoPlayNextPreference = checkBox(Constants.PREF_EXOPLAYER_AUTO_PLAY_NEXT) {
+            titleRes = R.string.pref_exoplayer_auto_play_next
+            summaryRes = R.string.pref_exoplayer_auto_play_next_summary
+            enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
+            defaultValue = appPreferences.exoPlayerAutoPlayNext
         }
         shortsLoopPreference = checkBox(Constants.PREF_EXOPLAYER_SHORTS_LOOP) {
             titleRes = R.string.pref_exoplayer_shorts_loop

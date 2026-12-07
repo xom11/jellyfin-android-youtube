@@ -29,6 +29,7 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class PlayerGestureHelper(
     private val fragment: PlayerFragment,
@@ -221,10 +222,11 @@ class PlayerGestureHelper(
                 if (currentGesture == GestureDirection.NONE) {
                     val deltaX = currentEvent.x - firstEvent.x
                     val deltaY = currentEvent.y - firstEvent.y
-
-                    currentGesture = if (abs(deltaX) > abs(deltaY) * 2) GestureDirection.HORIZONTAL
-                    else if (abs(deltaY) > abs(deltaX) * 2) GestureDirection.VERTICAL
-                    else return false
+                    currentGesture = when (ShortsGestureGeometry.resolveSwipeAxis(deltaX, deltaY)) {
+                        SwipeAxis.HORIZONTAL -> GestureDirection.HORIZONTAL
+                        SwipeAxis.VERTICAL -> GestureDirection.VERTICAL
+                        SwipeAxis.NONE -> return false
+                    }
                 }
 
                 return when (currentGesture) {
@@ -234,7 +236,7 @@ class PlayerGestureHelper(
                         exclusionTop = exclusionTop,
                         exclusionBottom = exclusionBottom,
                     )
-                    GestureDirection.VERTICAL -> handleVerticalSwipe(firstEvent, distanceY)
+                    GestureDirection.VERTICAL -> handleVerticalSwipe(firstEvent, currentEvent, distanceY)
                     GestureDirection.NONE -> false
                 }
             }
@@ -291,7 +293,7 @@ class PlayerGestureHelper(
 
                 if (
                     currentGesture == GestureDirection.VERTICAL &&
-                    activeVerticalZone == VerticalSwipeZone.CENTER_SHORTS
+                    activeVerticalZone == VerticalSwipeZone.CENTER_SWITCH
                 ) {
                     val velocityY = velocityTracker?.let { tracker ->
                         tracker.computeCurrentVelocity(VELOCITY_UNITS_PER_SEC)
@@ -302,13 +304,13 @@ class PlayerGestureHelper(
                             rawDeltaY = shortsDragRawDeltaY,
                             velocityYPxPerSec = velocityY,
                             viewHeight = playerView.height,
-                            hasPrevious = fragment.hasPreviousShort,
-                            hasNext = fragment.hasNextShort,
+                            hasPrevious = fragment.hasPreviousInQueue,
+                            hasNext = fragment.hasNextInQueue,
                         )
                     } else {
                         ShortsSwipeOutcome.CANCEL
                     }
-                    fragment.onShortsSwipeFinish(outcome)
+                    fragment.onCenterVerticalSwipeFinish(outcome)
                 }
 
                 // Handle horizontal seek gesture completion
@@ -481,20 +483,27 @@ class PlayerGestureHelper(
         return true
     }
 
-    private fun handleVerticalSwipe(firstEvent: MotionEvent, distanceY: Float): Boolean {
+    private fun handleVerticalSwipe(
+        firstEvent: MotionEvent,
+        currentEvent: MotionEvent,
+        distanceY: Float,
+    ): Boolean {
         val zone = activeVerticalZone ?: ShortsGestureGeometry.resolveVerticalZone(
             startX = firstEvent.x,
             viewWidth = playerView.measuredWidth,
-            shortsSwipeEnabled = fragment.isShortsSwipeActive,
+            centerSwitchEnabled = fragment.isCenterSwipeSwitchActive,
         ).also { activeVerticalZone = it }
 
-        if (zone == VerticalSwipeZone.CENTER_SHORTS) {
-            shortsDragRawDeltaY -= distanceY
+        if (zone == VerticalSwipeZone.CENTER_SWITCH) {
+            shortsDragRawDeltaY = currentEvent.y - firstEvent.y
+            if (playerView.isControllerFullyVisible) {
+                playerView.hideController()
+            }
             seekOverlayLayout.isVisible = false
             seekOverlayLayout.removeCallbacks(hideSeekOverlayAction)
             gestureIndicatorOverlayLayout.isVisible = false
             gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
-            fragment.onShortsSwipeDrag(shortsDragRawDeltaY)
+            fragment.onCenterVerticalSwipeDrag(shortsDragRawDeltaY)
             return true
         }
 
@@ -506,62 +515,71 @@ class PlayerGestureHelper(
         seekOverlayLayout.isVisible = false
         seekOverlayLayout.removeCallbacks(hideSeekOverlayAction)
         gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
-        gestureIndicatorOverlayText.isVisible = false
 
         // Distance to swipe to go from min to max
         val distanceFull = playerView.measuredHeight * Constants.FULL_SWIPE_RANGE_SCREEN_RATIO
         val ratioChange = distanceY / distanceFull
 
         if (zone == VerticalSwipeZone.RIGHT_VOLUME) {
-            // Swiping on the right, change volume
-
-            val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            if (swipeGestureValueTracker == -1f) swipeGestureValueTracker = currentVolume.toFloat()
-
-            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            val change = ratioChange * maxVolume
-            swipeGestureValueTracker += change
-
-            val toSet = swipeGestureValueTracker.toInt().coerceIn(0, maxVolume)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, toSet, 0)
-
-            gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_volume_white_24dp)
-            gestureIndicatorOverlayProgress.max = maxVolume
-            gestureIndicatorOverlayProgress.progress = toSet
+            handleVolumeSwipe(ratioChange)
         } else {
-            // Swiping on the left, change brightness
-
-            val window = fragment.requireActivity().window
-            val brightnessRange = BRIGHTNESS_OVERRIDE_OFF..BRIGHTNESS_OVERRIDE_FULL
-
-            // Initialize on first swipe
-            if (swipeGestureValueTracker == -1f) {
-                val brightness = window.brightness
-                swipeGestureValueTracker = when (brightness) {
-                    in brightnessRange -> brightness
-                    else -> {
-                        Settings.System.getFloat(
-                            fragment.requireActivity().contentResolver,
-                            Settings.System.SCREEN_BRIGHTNESS,
-                        ) / Constants.SCREEN_BRIGHTNESS_MAX
-                    }
-                }
-            }
-
-            swipeGestureValueTracker = (swipeGestureValueTracker + ratioChange).coerceIn(brightnessRange)
-            window.brightness = swipeGestureValueTracker
-            if (appPreferences.exoPlayerRememberBrightness) {
-                appPreferences.exoPlayerBrightness = swipeGestureValueTracker
-            }
-            fragment.onBrightnessChanged()
-
-            gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_brightness_white_24dp)
-            gestureIndicatorOverlayProgress.max = Constants.PERCENT_MAX
-            gestureIndicatorOverlayProgress.progress = (swipeGestureValueTracker * Constants.PERCENT_MAX).toInt()
+            handleBrightnessSwipe(ratioChange)
         }
 
         gestureIndicatorOverlayLayout.isVisible = true
         return true
+    }
+
+    private fun handleVolumeSwipe(ratioChange: Float) {
+        val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (swipeGestureValueTracker == -1f) swipeGestureValueTracker = currentVolume.toFloat()
+
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val change = ratioChange * maxVolume
+        swipeGestureValueTracker = (swipeGestureValueTracker + change).coerceIn(0f, maxVolume.toFloat())
+
+        val toSet = swipeGestureValueTracker.roundToInt().coerceIn(0, maxVolume)
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, toSet, 0)
+
+        val volumePercent = (toSet * Constants.PERCENT_MAX) / maxVolume.coerceAtLeast(1)
+        gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_volume_white_24dp)
+        gestureIndicatorOverlayText.text = String.format(Locale.US, "%d%%", volumePercent)
+        gestureIndicatorOverlayText.isVisible = true
+        gestureIndicatorOverlayProgress.max = maxVolume
+        gestureIndicatorOverlayProgress.progress = toSet
+    }
+
+    private fun handleBrightnessSwipe(ratioChange: Float) {
+        val window = fragment.requireActivity().window
+        val brightnessRange = BRIGHTNESS_OVERRIDE_OFF..BRIGHTNESS_OVERRIDE_FULL
+
+        // Initialize on first swipe
+        if (swipeGestureValueTracker == -1f) {
+            val brightness = window.brightness
+            swipeGestureValueTracker = when (brightness) {
+                in brightnessRange -> brightness
+                else -> {
+                    Settings.System.getFloat(
+                        fragment.requireActivity().contentResolver,
+                        Settings.System.SCREEN_BRIGHTNESS,
+                    ) / Constants.SCREEN_BRIGHTNESS_MAX
+                }
+            }
+        }
+
+        swipeGestureValueTracker = (swipeGestureValueTracker + ratioChange).coerceIn(brightnessRange)
+        window.brightness = swipeGestureValueTracker
+        if (appPreferences.exoPlayerRememberBrightness) {
+            appPreferences.exoPlayerBrightness = swipeGestureValueTracker
+        }
+        fragment.onBrightnessChanged()
+
+        val brightnessPercent = (swipeGestureValueTracker * Constants.PERCENT_MAX).roundToInt()
+        gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_brightness_white_24dp)
+        gestureIndicatorOverlayText.text = String.format(Locale.US, "%d%%", brightnessPercent)
+        gestureIndicatorOverlayText.isVisible = true
+        gestureIndicatorOverlayProgress.max = Constants.PERCENT_MAX
+        gestureIndicatorOverlayProgress.progress = (swipeGestureValueTracker * Constants.PERCENT_MAX).toInt()
     }
 
     private fun resetHorizontalGestureState() {

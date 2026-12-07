@@ -21,7 +21,8 @@ Official Jellyfin for Android is great for movies and TV shows, but if you use J
 | **Scrubber preview** | Trickplay tiles only | **Live scrubber preview bubble** with Trickplay tiles (or chapter thumbnail fallback), timestamp & chapter title |
 | **Chapter list navigation** | Not available | **Tappable current-chapter pill** opening an interactive **Chapters sheet** with thumbnails & timestamps |
 | **Playback speed gesture** | Popup menu only | **Top-zone horizontal swipe** (`0.25x`–`4.0x`) with configurable step (`0.05x`/`0.1x`/`0.25x`) & sensitivity |
-| **Shorts vertical swipe** | Single-clip portrait playback | **Center vertical swipe** up/down for Next/Prev Short, **side edges** for brightness/volume, and **right-rail HUD buttons** for Speed, Brightness & Loop (`v2.7.3-custom.6`) |
+| **3-zone vertical swipe & Shorts** | Single-clip portrait playback; left/right half gestures | **3 vertical zones** across **Shorts and long videos** (**Left** Brightness, **Center** up/down Next/Prev video, **Right** Volume) + **top-zone Speed swipe**, Shorts HUD & **Auto-play next** (`v2.7.3-custom.8`) |
+| **Auto-play next & loop control** | Advances or stops by media queue | **Auto-play next video** setting + **player toolbar quick toggle**, plus **Loop Shorts when auto-next is off** (`v2.7.3-custom.8`) |
 | **Edge-swipe back gesture** | Middle-left 200dp dead zone (WebView gesture exclusion) | **Full left & right edge back** across browsing, player, Shorts & settings (`v2.7.3-custom.7`) |
 | **Remember playback speed** | Resets between videos | **Persists speed across videos** (toggleable in settings) |
 | **Long-press hold speedup** | `3x` speed | **`2x` speed** (YouTube / Morphe parity) |
@@ -53,10 +54,11 @@ All enhancements work inside the **Integrated player (ExoPlayer)** — the defau
 - **Remember playback speed:** Keeps your chosen speed across videos (enabled by default; turning it off resets speed to `1.0x`).
 - **`2x` hold-to-speedup:** Long-pressing anywhere on the video temporarily plays at **`2.0x`** with haptic feedback and a `2.0x` overlay — matching YouTube instead of upstream's `3.0x`.
 
-### 4. YouTube Shorts Vertical Swipe & Side-Edge Controls (`2.7.3-custom.6`)
-- **Automatic Shorts detection:** Portrait clips (`width/height <= 0.85`) up to `185s` open in full portrait mode with sibling Short queue discovery when launched individually.
-- **Zoned vertical gestures:** Swipe up/down in the **center 25%–75%** to switch Next/Previous Short with live drag feedback, boundary damping, and velocity fling detection; keep the **left 25% edge** for **Brightness** and **right 25% edge** for **Volume** (plus top 30% horizontal swipe for **Speed** and lower 70% for seek).
-- **Direct Shorts HUD buttons:** Right-rail buttons provide one-tap Prev/Next Short, inline Speed (`− | value | +`, tap to reset `1.0x`) & Brightness (`− | value | +`, tap to reset `Auto`) quick-adjusters, Loop vs Auto-Next toggle, and full controls access.
+### 4. YouTube Shorts & 3-Zone Vertical Swipe Controls (`v2.7.3-custom.8`)
+- **3 vertical zones on Shorts and long videos:** With **Center swipe to switch videos** enabled, both **Shorts and regular videos** use 3 vertical gesture zones — **left 25%** for **Brightness**, **center 25%–75%** swipe up/down for **Next / Previous video** (with a top live swipe hint pill, boundary damping, and velocity fling detection), and **right 25%** for **Volume** — alongside **top 30% horizontal swipe** for **Speed (`0.25x`–`4.0x`)** and lower 70% horizontal swipe for seeking.
+- **Automatic Shorts detection:** Portrait clips (`width/height <= 0.85`) up to `185s` open in full portrait Shorts mode with sibling Short queue discovery when launched individually.
+- **Auto-play next video & quick toggle:** Control automatic queue advancement via **Auto-play next video** in Settings or the **Auto-play next** quick toggle in the player toolbar (`Auto-play next: ON` / `OFF`). On Shorts, **Loop Shorts when auto-next is off** repeats the current Short whenever auto-play next is disabled or at the end of the queue.
+- **Direct Shorts HUD buttons:** Right-rail buttons provide one-tap Prev/Next Short, inline Speed (`− | value | +`, tap to reset `1.0x`) & Brightness (`− | value | +`, tap to reset `Auto`) quick-adjusters, Loop / Auto-next toggle, and full controls access.
 
 ## Download & Install
 
@@ -85,6 +87,9 @@ Configure all fork options inside the app under **Settings → Client Settings �
 
 | Setting | Default | Options / Behavior |
 | --- | --- | --- |
+| **Center swipe to switch videos** | Enabled | 3 vertical zones on Shorts and videos: left for brightness, center up/down to switch video, right for volume (top horizontal swipe adjusts speed) |
+| **Auto-play next video** | Disabled (synced with player toolbar) | Automatically switches to the next Short or video when playback finishes; also toggleable via the player toolbar icon |
+| **Loop Shorts when auto-next is off** | Enabled | Repeats the current Short when auto-play next is disabled or at the end of the queue |
 | **Mini-player on back** | Enabled | Minimizes video to a floating corner mini-player when pressing Back |
 | **Top swipe playback speed** | Enabled | Horizontal swipe in the top 30% of the player adjusts speed (`0.25x`–`4.0x`) |
 | **Speed swipe step size** | `0.1x` | `0.05x` (fine), `0.1x` (balanced), `0.25x` (quick) |

@@ -24,12 +24,15 @@ import org.jellyfin.mobile.player.source.LocalJellyfinMediaSource
 import org.jellyfin.mobile.player.source.MediaSourceResolver
 import org.jellyfin.mobile.player.source.PlaybackDetails
 import org.jellyfin.mobile.player.source.RemoteJellyfinMediaSource
+import org.jellyfin.mobile.player.ui.QueueSiblingSelector
 import org.jellyfin.mobile.player.ui.ShortsDetector
+import org.jellyfin.mobile.player.ui.SiblingCandidate
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.systemApi
 import org.jellyfin.sdk.api.client.extensions.videosApi
 import org.jellyfin.sdk.api.operations.VideosApi
+import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemSortBy
@@ -57,6 +60,7 @@ data class QueuePosition(
         get() = total > 0 && index < total - 1
 }
 
+@Suppress("TooManyFunctions")
 class QueueManager(
     private val viewModel: PlayerViewModel,
 ) : KoinComponent {
@@ -69,7 +73,8 @@ class QueueManager(
 
     private var currentQueue: List<UUID> = emptyList()
     private var currentQueueIndex: Int = 0
-    private var siblingShortsFetchedForSession: Boolean = false
+    private var siblingQueueFetchedForSession: Boolean = false
+    private var queueSessionToken: Int = 0
 
     private var playbackRetries = 0
     private var lastPlaybackError = 0L
@@ -103,7 +108,8 @@ class QueueManager(
     suspend fun initializePlaybackQueue(playOptions: PlayOptions, preferences: PlayerWebPreferences? = null): PlayerException? {
         currentQueue = playOptions.ids
         currentQueueIndex = playOptions.startIndex
-        siblingShortsFetchedForSession = false
+        siblingQueueFetchedForSession = false
+        queueSessionToken++
         resetPlaybackFallback()
         publishQueuePosition()
 
@@ -371,39 +377,76 @@ class QueueManager(
         return true
     }
 
-    suspend fun populateSiblingShortsIfNeeded(mediaSource: JellyfinMediaSource) {
-        val parentId = (mediaSource as? RemoteJellyfinMediaSource)?.item?.parentId
-        val shouldFetch = currentQueue.size <= 1 &&
-            !siblingShortsFetchedForSession &&
-            parentId != null &&
-            ShortsDetector.isShort(mediaSource)
-        if (!shouldFetch) return
+    suspend fun populateSiblingQueueIfNeeded(mediaSource: JellyfinMediaSource): Boolean {
+        val item = (mediaSource as? RemoteJellyfinMediaSource)?.item ?: return false
+        val isEpisode = item.type == BaseItemKind.EPISODE
+        val queryParentId = if (isEpisode) (item.seasonId ?: item.parentId) else item.parentId
+        if (queryParentId == null || currentQueue.size > 1 || siblingQueueFetchedForSession) return false
 
-        siblingShortsFetchedForSession = true
+        val sessionToken = queueSessionToken
+        siblingQueueFetchedForSession = true
+
         val items = withContext(Dispatchers.IO) {
-            runCatching {
-                val response by apiClient.itemsApi.getItems(
-                    parentId = parentId,
-                    recursive = false,
-                    includeItemTypes = setOf(BaseItemKind.VIDEO, BaseItemKind.MOVIE, BaseItemKind.EPISODE),
-                    sortBy = listOf(ItemSortBy.DATE_CREATED, ItemSortBy.SORT_NAME),
-                    sortOrder = listOf(SortOrder.DESCENDING),
-                    fields = setOf(ItemFields.MEDIA_SOURCES),
-                    limit = SIBLING_SHORTS_LIMIT,
-                )
-                response.items
-            }.getOrNull()
-        } ?: return
+            fetchSiblingItems(item, queryParentId, isEpisode)
+        } ?: return false
 
-        val ids = items.filter { ShortsDetector.isShort(it) || it.id == mediaSource.itemId }
-            .map { it.id }
-            .distinct()
-            .let { list -> if (mediaSource.itemId in list) list else listOf(mediaSource.itemId) + list }
+        val isStaleSession = sessionToken != queueSessionToken ||
+            currentQueue.size > 1 ||
+            getCurrentMediaSourceOrNull()?.itemId != mediaSource.itemId
+        if (isStaleSession) return false
+
+        val ids = QueueSiblingSelector.selectQueueIds(
+            currentItemId = mediaSource.itemId,
+            currentIsShort = ShortsDetector.isShort(mediaSource),
+            isEpisode = isEpisode,
+            candidates = items.map { SiblingCandidate(it.id, ShortsDetector.isShort(it)) },
+        )
         val index = ids.indexOf(mediaSource.itemId)
-        if (ids.size > 1 && index >= 0) {
+        val updated = ids.size > 1 && index >= 0
+        if (updated) {
             currentQueue = ids
             currentQueueIndex = index
             publishQueuePosition()
+        }
+        return updated
+    }
+
+    private suspend fun fetchSiblingItems(
+        item: BaseItemDto,
+        queryParentId: UUID,
+        isEpisode: Boolean,
+    ): List<BaseItemDto>? {
+        val includeItemTypes = if (isEpisode) {
+            setOf(BaseItemKind.EPISODE)
+        } else {
+            setOf(BaseItemKind.VIDEO, BaseItemKind.MOVIE, BaseItemKind.EPISODE, BaseItemKind.MUSIC_VIDEO)
+        }
+        val sortBy = if (isEpisode) {
+            listOf(ItemSortBy.PARENT_INDEX_NUMBER, ItemSortBy.INDEX_NUMBER, ItemSortBy.SORT_NAME)
+        } else {
+            listOf(ItemSortBy.DATE_CREATED, ItemSortBy.SORT_NAME)
+        }
+        val sortOrder = if (isEpisode) listOf(SortOrder.ASCENDING) else listOf(SortOrder.DESCENDING)
+
+        suspend fun query(targetParentId: UUID, recursive: Boolean): List<BaseItemDto>? = runCatching {
+            val response by apiClient.itemsApi.getItems(
+                parentId = targetParentId,
+                recursive = recursive,
+                includeItemTypes = includeItemTypes,
+                sortBy = sortBy,
+                sortOrder = sortOrder,
+                fields = setOf(ItemFields.MEDIA_SOURCES),
+                limit = SIBLING_QUEUE_LIMIT,
+            )
+            response.items
+        }.getOrNull()
+
+        val items = query(queryParentId, recursive = false) ?: return null
+        val seriesId = item.seriesId
+        return if (isEpisode && items.size <= 1 && seriesId != null) {
+            query(seriesId, recursive = true)?.takeIf { it.isNotEmpty() } ?: items
+        } else {
+            items
         }
     }
 
@@ -596,6 +639,6 @@ class QueueManager(
     companion object {
         private const val MAX_PLAYBACK_RETRIES = 3
         private const val PLAYBACK_RETRY_RESET_MS = 30_000L
-        private const val SIBLING_SHORTS_LIMIT = 100
+        private const val SIBLING_QUEUE_LIMIT = 200
     }
 }

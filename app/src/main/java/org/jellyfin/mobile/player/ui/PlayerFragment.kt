@@ -90,13 +90,16 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         private set
     private var wasInShortsOrientation: Boolean = false
 
-    val isShortsSwipeActive: Boolean
+    val isCenterSwipeSwitchActive: Boolean
+        get() = !isMinimized && appPreferences.exoPlayerShortsSwipeMode
+
+    val isCurrentShortMode: Boolean
         get() = !isMinimized && appPreferences.exoPlayerShortsSwipeMode && viewModel.isCurrentItemShort
 
-    val hasPreviousShort: Boolean
+    val hasPreviousInQueue: Boolean
         get() = viewModel.queueManager.hasPrevious()
 
-    val hasNextShort: Boolean
+    val hasNextInQueue: Boolean
         get() = viewModel.queueManager.hasNext()
     private var wasMinimizedBeforePip: Boolean = false
     private var lastSystemInsets: Insets = Insets.NONE
@@ -261,7 +264,6 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
                 max(insets.displayCutout?.safeInsetRight ?: 0, systemInsets.right),
                 max(insets.displayCutout?.safeInsetBottom ?: 0, systemInsets.bottom),
             )
-            shortsHudHelper?.applyInsets(safeInsets)
             if (playerFullscreenHelper.isFullscreen) {
                 playerView.setPadding(0)
                 playerControlsView.updatePadding(
@@ -285,6 +287,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
                 right = systemInsets.right,
                 bottom = systemInsets.bottom,
             )
+            shortsHudHelper?.applyInsets(safeInsets)
 
             // Update fullscreen switcher icon
             val fullscreenDrawable = when {
@@ -342,6 +345,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         )
         viewModel.queueManager.queuePosition.observe(viewLifecycleOwner) { position ->
             shortsHudHelper?.bindQueuePosition(position)
+            playerMenus?.updateQueueNavigation(position.hasNext)
         }
         miniPlayerHelper = MiniPlayerHelper(
             playerContainer = requireMainActivity().getPlayerContainer(),
@@ -409,6 +413,9 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         if (appPreferences.exoPlayerAllowMiniPlayer) {
             toolbar.setNavigationIcon(R.drawable.ic_expand_more_white_24dp)
         }
+
+        playerMenus?.refreshAutoPlayNext()
+        shortsHudHelper?.refreshAutoPlayNext()
 
         // When returning from another app, fullscreen mode for landscape orientation has to be set again
         if (!isMinimized && isLandscape()) {
@@ -549,11 +556,22 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         }
     }
 
-    fun onShortsSwipeDrag(rawDeltaY: Float) {
+    fun onToggleAutoPlayNext(): Boolean {
+        val enabled = !appPreferences.exoPlayerAutoPlayNext
+        appPreferences.exoPlayerAutoPlayNext = enabled
+        if (!enabled) {
+            appPreferences.exoPlayerShortsLoop = true
+        }
+        playerMenus?.refreshAutoPlayNext()
+        shortsHudHelper?.refreshAutoPlayNext()
+        return enabled
+    }
+
+    fun onCenterVerticalSwipeDrag(rawDeltaY: Float) {
         shortsHudHelper?.onVerticalDrag(rawDeltaY)
     }
 
-    fun onShortsSwipeFinish(outcome: ShortsSwipeOutcome) {
+    fun onCenterVerticalSwipeFinish(outcome: ShortsSwipeOutcome) {
         shortsHudHelper?.onVerticalFinish(outcome)
     }
 
@@ -787,7 +805,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         shortsHudHelper?.refreshBrightness()
         shortsHudHelper?.refreshSpeed(currentPlaybackSpeed)
 
-        val isShort = isShortsSwipeActive
+        val isShort = isCurrentShortMode
         playerView.controllerAutoShow = !isShort
         if (isShort) {
             playerView.hideController()

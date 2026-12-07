@@ -3,11 +3,14 @@ package org.jellyfin.mobile.player.ui
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.view.ViewGroup.MarginLayoutParams
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
 import androidx.core.graphics.Insets
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.app.AppPreferences
@@ -15,6 +18,7 @@ import org.jellyfin.mobile.databinding.FragmentPlayerBinding
 import org.jellyfin.mobile.player.queue.QueuePosition
 import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.mobile.utils.brightness
+import org.jellyfin.mobile.utils.dip
 import kotlin.math.abs
 
 @Suppress("TooManyFunctions", "MagicNumber")
@@ -44,6 +48,8 @@ class ShortsHudHelper(
     private var hasNext = false
     private var quickAdjustMode = QuickAdjustMode.NONE
     private var transitionToken = 0
+    private var crossedCommitThreshold = false
+    private var isTransitionAnimating = false
 
     private val hideQuickAdjustRunnable = Runnable {
         quickAdjustMode = QuickAdjustMode.NONE
@@ -81,8 +87,7 @@ class ShortsHudHelper(
             toggleQuickAdjust(QuickAdjustMode.BRIGHTNESS)
         }
         binding.shortsLoopButton.setOnClickListener {
-            appPreferences.exoPlayerShortsLoop = !appPreferences.exoPlayerShortsLoop
-            refreshLoopButton()
+            fragment.onToggleAutoPlayNext()
             hideQuickAdjust()
         }
         binding.shortsControlsButton.setOnClickListener {
@@ -98,7 +103,7 @@ class ShortsHudHelper(
         binding.shortsAdjustValue.setOnClickListener {
             resetActiveAdjust()
         }
-        refreshLoopButton()
+        refreshAutoPlayNext()
         refreshBrightness()
     }
 
@@ -109,6 +114,11 @@ class ShortsHudHelper(
             right = insets.right,
             bottom = insets.bottom,
         )
+        val extraCutoutTop = (insets.top - binding.playerOverlay.paddingTop).coerceAtLeast(0)
+        val swipeHintTopMargin = binding.shortsSwipeHint.resources.dip(SWIPE_HINT_TOP_MARGIN_DP) + extraCutoutTop
+        binding.shortsSwipeHint.updateLayoutParams<MarginLayoutParams> {
+            topMargin = swipeHintTopMargin
+        }
     }
 
     fun bindMedia(title: String, isShort: Boolean) {
@@ -118,12 +128,14 @@ class ShortsHudHelper(
         binding.shortsProgressBar.progress = currentProgressPromille()
         if (!isShort) {
             hideQuickAdjust()
-            binding.playerView.animate().cancel()
-            binding.playerView.translationY = 0f
+            if (!isTransitionAnimating) {
+                binding.playerView.animate().cancel()
+                binding.playerView.translationY = 0f
+            }
         } else {
             refreshSpeed(fragment.currentPlaybackSpeed)
             refreshBrightness()
-            refreshLoopButton()
+            refreshAutoPlayNext()
         }
         updateVisibility()
     }
@@ -158,6 +170,9 @@ class ShortsHudHelper(
     fun setMinimized(minimized: Boolean) {
         isMinimized = minimized
         if (minimized) {
+            transitionToken++
+            isTransitionAnimating = false
+            crossedCommitThreshold = false
             hideQuickAdjust()
             binding.playerView.animate().cancel()
             binding.playerView.translationY = 0f
@@ -204,6 +219,9 @@ class ShortsHudHelper(
     }
 
     fun onVerticalDrag(rawDeltaY: Float) {
+        transitionToken++
+        isTransitionAnimating = false
+        binding.playerView.animate().cancel()
         hideQuickAdjust()
         val height = binding.playerView.height
         val translation = ShortsGestureGeometry.computeDragTranslation(
@@ -214,18 +232,22 @@ class ShortsHudHelper(
         )
         binding.playerView.translationY = translation
 
-        val hintRes = when {
-            rawDeltaY < -MIN_HINT_DELTA_PX -> {
-                if (hasNext) R.string.shorts_swipe_hint_next else R.string.shorts_swipe_hint_last
+        val reachedCommit = ShortsGestureGeometry.hasReachedCommitThreshold(rawDeltaY, height)
+        val canCommit = (rawDeltaY < 0f && hasNext) || (rawDeltaY > 0f && hasPrevious)
+        if (reachedCommit && canCommit) {
+            if (!crossedCommitThreshold) {
+                crossedCommitThreshold = true
+                binding.playerView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
-            rawDeltaY > MIN_HINT_DELTA_PX -> {
-                if (hasPrevious) R.string.shorts_swipe_hint_prev else R.string.shorts_swipe_hint_first
-            }
-            else -> null
+        } else {
+            crossedCommitThreshold = false
         }
+
+        val hintRes = resolveSwipeHintRes(rawDeltaY, reachedCommit)
         binding.shortsSwipeHint.apply {
             if (hintRes != null) {
                 setText(hintRes)
+                alpha = if (reachedCommit && canCommit) 1f else DRAG_HINT_ALPHA
                 isVisible = true
             } else {
                 isVisible = false
@@ -234,6 +256,7 @@ class ShortsHudHelper(
     }
 
     fun onVerticalFinish(outcome: ShortsSwipeOutcome) {
+        crossedCommitThreshold = false
         binding.shortsSwipeHint.isVisible = false
         when (outcome) {
             ShortsSwipeOutcome.NEXT -> animateCommitAndSwitch(isNext = true)
@@ -244,6 +267,8 @@ class ShortsHudHelper(
 
     fun release() {
         transitionToken++
+        isTransitionAnimating = false
+        crossedCommitThreshold = false
         handler.removeCallbacksAndMessages(null)
         binding.playerView.animate().cancel()
         binding.playerView.translationY = 0f
@@ -254,9 +279,43 @@ class ShortsHudHelper(
         binding.shortsHudOverlay.isVisible = showHud
         if (!showHud) {
             hideQuickAdjust()
+        }
+        if (isControllerVisible || isLocked) {
+            binding.shortsSwipeHint.isVisible = false
+        } else if (isMinimized || isInPiP) {
             binding.shortsSwipeHint.isVisible = false
         }
         syncProgressPolling()
+    }
+
+    private fun resolveSwipeHintRes(rawDeltaY: Float, reachedCommit: Boolean): Int? = when {
+        rawDeltaY < -MIN_HINT_DELTA_PX -> resolveDirectionalHintRes(
+            hasTarget = hasNext,
+            reachedCommit = reachedCommit,
+            atLimitRes = if (isShortsMode) R.string.shorts_swipe_hint_last else R.string.video_swipe_hint_last,
+            commitRes = if (isShortsMode) R.string.shorts_swipe_hint_next else R.string.video_swipe_hint_next,
+            dragRes = if (isShortsMode) R.string.shorts_swipe_hint_drag_next else R.string.video_swipe_hint_drag_next,
+        )
+        rawDeltaY > MIN_HINT_DELTA_PX -> resolveDirectionalHintRes(
+            hasTarget = hasPrevious,
+            reachedCommit = reachedCommit,
+            atLimitRes = if (isShortsMode) R.string.shorts_swipe_hint_first else R.string.video_swipe_hint_first,
+            commitRes = if (isShortsMode) R.string.shorts_swipe_hint_prev else R.string.video_swipe_hint_prev,
+            dragRes = if (isShortsMode) R.string.shorts_swipe_hint_drag_prev else R.string.video_swipe_hint_drag_prev,
+        )
+        else -> null
+    }
+
+    private fun resolveDirectionalHintRes(
+        hasTarget: Boolean,
+        reachedCommit: Boolean,
+        atLimitRes: Int,
+        commitRes: Int,
+        dragRes: Int,
+    ): Int = when {
+        !hasTarget -> atLimitRes
+        reachedCommit -> commitRes
+        else -> dragRes
     }
 
     private fun syncProgressPolling() {
@@ -353,24 +412,32 @@ class ShortsHudHelper(
         refreshBrightness()
     }
 
-    private fun refreshLoopButton() {
-        val isLoop = appPreferences.exoPlayerShortsLoop
-        val iconRes = if (isLoop) R.drawable.ic_repeat_white_24dp else R.drawable.ic_autonext_white_24dp
-        val labelRes = if (isLoop) R.string.shorts_loop_on else R.string.shorts_loop_off
+    fun refreshAutoPlayNext() {
+        val autoNext = appPreferences.exoPlayerAutoPlayNext
+        val iconRes = if (autoNext) R.drawable.ic_autonext_white_24dp else R.drawable.ic_repeat_white_24dp
+        val labelRes = if (autoNext) R.string.shorts_loop_off else R.string.shorts_loop_on
         binding.shortsLoopButton.setImageResource(iconRes)
         binding.shortsLoopButton.contentDescription = fragment.getString(labelRes)
         binding.shortsLoopLabel.setText(labelRes)
     }
 
     private fun animateResetTranslation() {
+        val token = ++transitionToken
+        isTransitionAnimating = false
         binding.playerView.animate()
             .translationY(0f)
             .setDuration(CANCEL_ANIM_MS)
+            .withEndAction {
+                if (token == transitionToken) {
+                    isTransitionAnimating = false
+                }
+            }
             .start()
     }
 
     private fun animateCommitAndSwitch(isNext: Boolean) {
         val token = ++transitionToken
+        isTransitionAnimating = true
         hideQuickAdjust()
         binding.shortsSwipeHint.isVisible = false
         val height = binding.playerView.height.coerceAtLeast(DEFAULT_TRANSITION_HEIGHT)
@@ -388,8 +455,14 @@ class ShortsHudHelper(
                     binding.playerView.animate()
                         .translationY(0f)
                         .setDuration(ENTER_ANIM_MS)
+                        .withEndAction {
+                            if (token == transitionToken) {
+                                isTransitionAnimating = false
+                            }
+                        }
                         .start()
                 } else {
+                    isTransitionAnimating = false
                     animateResetTranslation()
                 }
             }
@@ -406,6 +479,8 @@ class ShortsHudHelper(
         private const val SWIPE_EXIT_RATIO = 0.18f
         private const val SWIPE_ENTER_RATIO = 0.12f
         private const val DISABLED_ALPHA = 0.35f
+        private const val DRAG_HINT_ALPHA = 0.82f
+        private const val SWIPE_HINT_TOP_MARGIN_DP = 56
         private const val MIN_HINT_DELTA_PX = 18f
         private const val SPEED_BADGE_EPSILON = 0.01f
         private const val DEFAULT_BRIGHTNESS = 0.5f
