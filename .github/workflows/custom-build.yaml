@@ -14,7 +14,7 @@ jobs:
     name: Build Proprietary APKs
     runs-on: ubuntu-24.04
     env:
-      JELLYFIN_VERSION: 2.7.3-custom.6
+      JELLYFIN_VERSION: 2.7.3-custom.7
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,6 +87,7 @@ jobs:
           YouTube-style fork of [Jellyfin for Android](https://github.com/jellyfin/jellyfin-android) (based on upstream \`v2.7.3\`).
 
           ### Highlights
+          - **Both-Edge Back Gesture Fix:** Removed the legacy left-edge `systemGestureExclusionRects` dead zone on the WebView so Android's edge-swipe back gesture works reliably along the full height of both left and right edges across browsing, the native player, Shorts, Settings, and Downloads.
           - **YouTube Shorts Vertical Swipe & Side-Edge Controls:** Portrait short clips (`width/height <= 0.85`, duration `<= 185s`) enter Shorts mode with center vertical swipe up/down for Next/Prev Short, left edge swipe for Brightness, right edge swipe for Volume, top edge horizontal swipe + inline HUD stepper for Speed (`0.25x`–`4.0x`), Brightness quick-adjuster, and Loop / Auto-Next toggle.
           - **Floating Corner Mini-Player:** Minimize playback on Back / chevron tap over WebView browsing, snap to bottom corners, swipe down/edge-fling to dismiss, swipe up to expand, and two-finger pinch to resize.
           - **YouTube-Style Chapters:** Segmented chapter progress bar with boundary haptics, live scrubber preview bubble (Trickplay or chapter thumbnail fallback + chapter title + timestamp), current-chapter pill, and interactive Chapters sheet.

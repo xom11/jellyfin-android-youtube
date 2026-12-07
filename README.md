@@ -22,6 +22,7 @@ Official Jellyfin for Android is great for movies and TV shows, but if you use J
 | **Chapter list navigation** | Not available | **Tappable current-chapter pill** opening an interactive **Chapters sheet** with thumbnails & timestamps |
 | **Playback speed gesture** | Popup menu only | **Top-zone horizontal swipe** (`0.25x`–`4.0x`) with configurable step (`0.05x`/`0.1x`/`0.25x`) & sensitivity |
 | **Shorts vertical swipe** | Single-clip portrait playback | **Center vertical swipe** up/down for Next/Prev Short, **side edges** for brightness/volume, and **right-rail HUD buttons** for Speed, Brightness & Loop (`v2.7.3-custom.6`) |
+| **Edge-swipe back gesture** | Middle-left 200dp dead zone (WebView gesture exclusion) | **Full left & right edge back** across browsing, player, Shorts & settings (`v2.7.3-custom.7`) |
 | **Remember playback speed** | Resets between videos | **Persists speed across videos** (toggleable in settings) |
 | **Long-press hold speedup** | `3x` speed | **`2x` speed** (YouTube / Morphe parity) |
 | **Localization for new UI** | — | Full **English** and **Vietnamese (`vi`)** strings |
