@@ -161,6 +161,9 @@ class AppPreferences(context: Context) {
             }
         }
 
+    val hasExplicitAutoPlayNextPreference: Boolean
+        get() = sharedPreferences.contains(Constants.PREF_EXOPLAYER_AUTO_PLAY_NEXT)
+
     var exoPlayerAutoPlayNext: Boolean
         get() = when {
             sharedPreferences.contains(Constants.PREF_EXOPLAYER_AUTO_PLAY_NEXT) ->

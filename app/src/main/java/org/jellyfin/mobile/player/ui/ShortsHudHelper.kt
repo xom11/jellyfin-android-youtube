@@ -19,6 +19,8 @@ import org.jellyfin.mobile.player.queue.QueuePosition
 import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.mobile.utils.brightness
 import org.jellyfin.mobile.utils.dip
+import org.jellyfin.mobile.utils.toast
+import java.util.UUID
 import kotlin.math.abs
 
 @Suppress("TooManyFunctions", "MagicNumber")
@@ -50,6 +52,13 @@ class ShortsHudHelper(
     private var transitionToken = 0
     private var crossedCommitThreshold = false
     private var isTransitionAnimating = false
+    private var currentItemId: UUID? = null
+    private var transitionFromItemId: UUID? = null
+    private var pendingEnterDirection = 0
+
+    private val transitionFallbackRunnable = Runnable {
+        completePendingEnter(animate = true)
+    }
 
     private val hideQuickAdjustRunnable = Runnable {
         quickAdjustMode = QuickAdjustMode.NONE
@@ -87,8 +96,14 @@ class ShortsHudHelper(
             toggleQuickAdjust(QuickAdjustMode.BRIGHTNESS)
         }
         binding.shortsLoopButton.setOnClickListener {
-            fragment.onToggleAutoPlayNext()
+            val state = fragment.onToggleEndBehavior()
             hideQuickAdjust()
+            val toastRes = when (state) {
+                EndBehaviorDisplayState.AUTO_NEXT -> R.string.player_auto_next_on
+                EndBehaviorDisplayState.LOOP -> R.string.player_auto_next_loop
+                EndBehaviorDisplayState.STOP -> R.string.player_auto_next_off
+            }
+            binding.root.context.toast(toastRes)
         }
         binding.shortsControlsButton.setOnClickListener {
             hideQuickAdjust()
@@ -121,16 +136,23 @@ class ShortsHudHelper(
         }
     }
 
-    fun bindMedia(title: String, isShort: Boolean) {
+    fun bindMedia(itemId: UUID, title: String, isShort: Boolean) {
+        val isItemChanged = currentItemId != itemId
+        currentItemId = itemId
         isShortsMode = isShort
         binding.shortsTitleText.text = title
         binding.shortsSwipeHint.isVisible = false
         binding.shortsProgressBar.progress = currentProgressPromille()
+        if (pendingEnterDirection != 0 && isItemChanged && itemId != transitionFromItemId) {
+            handler.removeCallbacks(transitionFallbackRunnable)
+            handler.postDelayed(transitionFallbackRunnable, MEDIA_READY_ENTER_FALLBACK_MS)
+        }
         if (!isShort) {
             hideQuickAdjust()
-            if (!isTransitionAnimating) {
+            if (!isTransitionAnimating && pendingEnterDirection == 0) {
                 binding.playerView.animate().cancel()
                 binding.playerView.translationY = 0f
+                binding.playerView.alpha = 1f
             }
         } else {
             refreshSpeed(fragment.currentPlaybackSpeed)
@@ -138,6 +160,19 @@ class ShortsHudHelper(
             refreshAutoPlayNext()
         }
         updateVisibility()
+    }
+
+    fun onFirstFrameRendered(itemId: UUID) {
+        if (pendingEnterDirection != 0 && itemId != transitionFromItemId) {
+            completePendingEnter(animate = true)
+        }
+    }
+
+    fun onSwitchFailed() {
+        handler.removeCallbacks(transitionFallbackRunnable)
+        pendingEnterDirection = 0
+        transitionFromItemId = null
+        animateResetTranslation()
     }
 
     fun bindQueuePosition(position: QueuePosition) {
@@ -173,9 +208,13 @@ class ShortsHudHelper(
             transitionToken++
             isTransitionAnimating = false
             crossedCommitThreshold = false
+            pendingEnterDirection = 0
+            transitionFromItemId = null
+            handler.removeCallbacks(transitionFallbackRunnable)
             hideQuickAdjust()
             binding.playerView.animate().cancel()
             binding.playerView.translationY = 0f
+            binding.playerView.alpha = 1f
             binding.shortsSwipeHint.isVisible = false
         }
         updateVisibility()
@@ -221,7 +260,11 @@ class ShortsHudHelper(
     fun onVerticalDrag(rawDeltaY: Float) {
         transitionToken++
         isTransitionAnimating = false
+        pendingEnterDirection = 0
+        transitionFromItemId = null
+        handler.removeCallbacks(transitionFallbackRunnable)
         binding.playerView.animate().cancel()
+        binding.playerView.alpha = 1f
         hideQuickAdjust()
         val height = binding.playerView.height
         val translation = ShortsGestureGeometry.computeDragTranslation(
@@ -269,9 +312,12 @@ class ShortsHudHelper(
         transitionToken++
         isTransitionAnimating = false
         crossedCommitThreshold = false
+        pendingEnterDirection = 0
+        transitionFromItemId = null
         handler.removeCallbacksAndMessages(null)
         binding.playerView.animate().cancel()
         binding.playerView.translationY = 0f
+        binding.playerView.alpha = 1f
     }
 
     private fun updateVisibility() {
@@ -413,19 +459,45 @@ class ShortsHudHelper(
     }
 
     fun refreshAutoPlayNext() {
-        val autoNext = appPreferences.exoPlayerAutoPlayNext
-        val iconRes = if (autoNext) R.drawable.ic_autonext_white_24dp else R.drawable.ic_repeat_white_24dp
-        val labelRes = if (autoNext) R.string.shorts_loop_off else R.string.shorts_loop_on
+        val state = PlaybackEndPolicy.resolveDisplayState(
+            isShort = true,
+            autoPlayNextEnabled = appPreferences.exoPlayerAutoPlayNext,
+            shortsLoopEnabled = appPreferences.exoPlayerShortsLoop,
+        )
+        val (iconRes, labelRes, alpha) = when (state) {
+            EndBehaviorDisplayState.AUTO_NEXT -> Triple(
+                R.drawable.ic_autonext_white_24dp,
+                R.string.shorts_loop_off,
+                1f,
+            )
+            EndBehaviorDisplayState.LOOP -> Triple(
+                R.drawable.ic_repeat_white_24dp,
+                R.string.shorts_loop_on,
+                1f,
+            )
+            EndBehaviorDisplayState.STOP -> Triple(
+                R.drawable.ic_autonext_white_24dp,
+                R.string.shorts_end_stop,
+                DISABLED_ALPHA,
+            )
+        }
         binding.shortsLoopButton.setImageResource(iconRes)
+        binding.shortsLoopButton.alpha = alpha
         binding.shortsLoopButton.contentDescription = fragment.getString(labelRes)
         binding.shortsLoopLabel.setText(labelRes)
+        binding.shortsLoopLabel.alpha = alpha
     }
 
     private fun animateResetTranslation() {
         val token = ++transitionToken
         isTransitionAnimating = false
+        pendingEnterDirection = 0
+        transitionFromItemId = null
+        handler.removeCallbacks(transitionFallbackRunnable)
+        binding.playerView.animate().cancel()
         binding.playerView.animate()
             .translationY(0f)
+            .alpha(1f)
             .setDuration(CANCEL_ANIM_MS)
             .withEndAction {
                 if (token == transitionToken) {
@@ -438,32 +510,65 @@ class ShortsHudHelper(
     private fun animateCommitAndSwitch(isNext: Boolean) {
         val token = ++transitionToken
         isTransitionAnimating = true
+        pendingEnterDirection = 0
+        transitionFromItemId = currentItemId
+        handler.removeCallbacks(transitionFallbackRunnable)
         hideQuickAdjust()
         binding.shortsSwipeHint.isVisible = false
         val height = binding.playerView.height.coerceAtLeast(DEFAULT_TRANSITION_HEIGHT)
         val exitOffset = if (isNext) -height * SWIPE_EXIT_RATIO else height * SWIPE_EXIT_RATIO
-        val enterOffset = if (isNext) height * SWIPE_ENTER_RATIO else -height * SWIPE_ENTER_RATIO
 
+        binding.playerView.animate().cancel()
         binding.playerView.animate()
             .translationY(exitOffset)
+            .alpha(SWIPE_EXIT_ALPHA)
             .setDuration(EXIT_ANIM_MS)
             .withEndAction {
                 if (token != transitionToken || !fragment.isAdded) return@withEndAction
                 val switched = if (isNext) onSwitchNext() else onSwitchPrevious()
                 if (switched) {
-                    binding.playerView.translationY = enterOffset
-                    binding.playerView.animate()
-                        .translationY(0f)
-                        .setDuration(ENTER_ANIM_MS)
-                        .withEndAction {
-                            if (token == transitionToken) {
-                                isTransitionAnimating = false
-                            }
-                        }
-                        .start()
+                    pendingEnterDirection = if (isNext) 1 else -1
+                    handler.removeCallbacks(transitionFallbackRunnable)
+                    handler.postDelayed(transitionFallbackRunnable, PENDING_ENTER_TIMEOUT_MS)
                 } else {
+                    transitionFromItemId = null
                     isTransitionAnimating = false
                     animateResetTranslation()
+                }
+            }
+            .start()
+    }
+
+    private fun completePendingEnter(animate: Boolean) {
+        handler.removeCallbacks(transitionFallbackRunnable)
+        val direction = pendingEnterDirection
+        pendingEnterDirection = 0
+        transitionFromItemId = null
+        if (direction == 0) {
+            if (binding.playerView.alpha < 1f || binding.playerView.translationY != 0f) {
+                animateResetTranslation()
+            }
+            return
+        }
+        val token = ++transitionToken
+        val height = binding.playerView.height.coerceAtLeast(DEFAULT_TRANSITION_HEIGHT)
+        val enterOffset = if (direction > 0) height * SWIPE_ENTER_RATIO else -height * SWIPE_ENTER_RATIO
+        binding.playerView.animate().cancel()
+        if (!animate) {
+            binding.playerView.translationY = 0f
+            binding.playerView.alpha = 1f
+            isTransitionAnimating = false
+            return
+        }
+        binding.playerView.translationY = enterOffset
+        binding.playerView.alpha = SWIPE_ENTER_START_ALPHA
+        binding.playerView.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(ENTER_ANIM_MS)
+            .withEndAction {
+                if (token == transitionToken) {
+                    isTransitionAnimating = false
                 }
             }
             .start()
@@ -475,9 +580,13 @@ class ShortsHudHelper(
         private const val CANCEL_ANIM_MS = 180L
         private const val EXIT_ANIM_MS = 110L
         private const val ENTER_ANIM_MS = 160L
+        private const val PENDING_ENTER_TIMEOUT_MS = 700L
+        private const val MEDIA_READY_ENTER_FALLBACK_MS = 220L
         private const val DEFAULT_TRANSITION_HEIGHT = 1000
         private const val SWIPE_EXIT_RATIO = 0.18f
         private const val SWIPE_ENTER_RATIO = 0.12f
+        private const val SWIPE_EXIT_ALPHA = 0.35f
+        private const val SWIPE_ENTER_START_ALPHA = 0.65f
         private const val DISABLED_ALPHA = 0.35f
         private const val DRAG_HINT_ALPHA = 0.82f
         private const val SWIPE_HINT_TOP_MARGIN_DP = 56

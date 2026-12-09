@@ -64,6 +64,7 @@ class PlayerGestureHelper(
     private var activeVerticalZone: VerticalSwipeZone? = null
     private var shortsDragRawDeltaY = 0f
     private var velocityTracker: VelocityTracker? = null
+    private var multiTouchCancelled = false
 
     /**
      * Tracks a value during a swipe gesture (between multiple onScroll calls).
@@ -268,16 +269,24 @@ class PlayerGestureHelper(
         @Suppress("ClickableViewAccessibility")
         playerView.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                multiTouchCancelled = false
                 velocityTracker?.recycle()
                 velocityTracker = VelocityTracker.obtain()?.apply { addMovement(event) }
-            } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+            } else if (event.pointerCount > 1 && !multiTouchCancelled) {
+                multiTouchCancelled = true
+                cancelActiveCenterSwipe()
+            } else if (
+                event.actionMasked == MotionEvent.ACTION_MOVE &&
+                event.pointerCount == 1 &&
+                !multiTouchCancelled
+            ) {
                 velocityTracker?.addMovement(event)
             }
 
             if (playerView.useController) {
-                when (event.pointerCount) {
-                    1 -> gestureDetector.onTouchEvent(event)
-                    2 -> zoomGestureDetector.onTouchEvent(event)
+                when {
+                    event.pointerCount == 1 && !multiTouchCancelled -> gestureDetector.onTouchEvent(event)
+                    event.pointerCount == 2 -> zoomGestureDetector.onTouchEvent(event)
                 }
             } else {
                 unlockDetector.onTouchEvent(event)
@@ -292,6 +301,7 @@ class PlayerGestureHelper(
                 }
 
                 if (
+                    !multiTouchCancelled &&
                     currentGesture == GestureDirection.VERTICAL &&
                     activeVerticalZone == VerticalSwipeZone.CENTER_SWITCH
                 ) {
@@ -314,12 +324,10 @@ class PlayerGestureHelper(
                 }
 
                 // Handle horizontal seek gesture completion
-                if (
+                val isSeekCommitUp = !multiTouchCancelled &&
                     event.action == MotionEvent.ACTION_UP &&
-                    currentGesture == GestureDirection.HORIZONTAL &&
-                    isHorizontalSeeking &&
-                    seekTimeAccumulator != 0L
-                ) {
+                    currentGesture == GestureDirection.HORIZONTAL
+                if (isSeekCommitUp && isHorizontalSeeking && seekTimeAccumulator != 0L) {
                     fragment.onSeekByOffset(seekTimeAccumulator)
                     seekOverlayLayout.apply {
                         removeCallbacks(hideSeekOverlayAction)
@@ -329,6 +337,7 @@ class PlayerGestureHelper(
                         )
                     }
                 }
+                multiTouchCancelled = false
                 currentGesture = GestureDirection.NONE
                 activeVerticalZone = null
                 shortsDragRawDeltaY = 0f
@@ -356,6 +365,17 @@ class PlayerGestureHelper(
             }
             true
         }
+    }
+
+    private fun cancelActiveCenterSwipe() {
+        if (currentGesture == GestureDirection.VERTICAL && activeVerticalZone == VerticalSwipeZone.CENTER_SWITCH) {
+            fragment.onCenterVerticalSwipeFinish(ShortsSwipeOutcome.CANCEL)
+        }
+        currentGesture = GestureDirection.NONE
+        activeVerticalZone = null
+        shortsDragRawDeltaY = 0f
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     private fun handleHorizontalSwipe(

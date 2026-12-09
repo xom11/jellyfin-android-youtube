@@ -1,6 +1,5 @@
 package org.jellyfin.mobile.player
 
-import android.annotation.SuppressLint
 import android.app.Application
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -16,6 +15,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Clock
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -123,9 +123,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val _player = MutableLiveData<ExoPlayer?>()
     private val _playerState = MutableLiveData<Int>()
     private val _decoderType = MutableLiveData<DecoderType>()
+    private val _firstFrameRendered = MutableLiveData<UUID>()
+    private val _shortModeUpdated = MutableLiveData<Boolean>()
     val player: LiveData<ExoPlayer?> get() = _player
     val playerState: LiveData<Int> get() = _playerState
     val decoderType: LiveData<DecoderType> get() = _decoderType
+    val firstFrameRendered: LiveData<UUID> get() = _firstFrameRendered
+    val shortModeUpdated: LiveData<Boolean> get() = _shortModeUpdated
 
     // Player Menus
     private var playerMenuHelper: PlayerMenuHelper? = null
@@ -148,6 +152,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private var fallbackRetryJob: Job? = null
     private var shortsSwitchJob: Job? = null
     private var playedMarkedItemId: UUID? = null
+    private var reportedStopSessionId: String? = null
+    private var stoppedTranscodingSessionId: String? = null
+    private var isHandlingPlaybackEnd = false
+    private var playbackSessionToken = 0
+    private var videoSizeShortOverride: Boolean? = null
 
     /**
      * Returns the current ExoPlayer instance or null
@@ -164,7 +173,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         get() = mediaSourceOrNull?.itemId
 
     val isCurrentItemShort: Boolean
-        get() = ShortsDetector.isShort(mediaSourceOrNull)
+        get() = videoSizeShortOverride ?: ShortsDetector.isShort(mediaSourceOrNull)
 
     private val playerEventChannel: Channel<PlayerEvent> by inject(named(PLAYER_EVENT_CHANNEL))
 
@@ -328,6 +337,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     fun load(jellyfinMediaSource: JellyfinMediaSource, exoMediaSource: MediaSource, playWhenReady: Boolean) {
         val player = playerOrNull ?: return
+
+        playbackSessionToken++
+        isHandlingPlaybackEnd = false
+        videoSizeShortOverride = null
 
         player.setMediaSource(exoMediaSource)
         player.prepare()
@@ -497,9 +510,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    private fun reportPlaybackStop() {
-        val mediaSource = mediaSourceOrNull as? RemoteJellyfinMediaSource ?: return
+    fun reportPlaybackStop(
+        targetMediaSource: RemoteJellyfinMediaSource? = mediaSourceOrNull as? RemoteJellyfinMediaSource,
+    ) {
+        val mediaSource = targetMediaSource ?: return
         val player = playerOrNull ?: return
+        if (reportedStopSessionId == mediaSource.playSessionId) return
+        reportedStopSessionId = mediaSource.playSessionId
+
         val hasFinished = player.playbackState == Player.STATE_ENDED
         val lastPositionTicks = when {
             hasFinished -> mediaSource.runTime.inWholeTicks
@@ -524,9 +542,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
                 // Mark video as watched if playback finished
                 if (hasFinished) {
-                    withContext(Dispatchers.IO) {
-                        playStateApi.markPlayedItem(itemId = mediaSource.itemId)
-                    }
+                    markPlayedOnce(mediaSource)
                 }
 
                 // Stop active encoding if transcoding
@@ -538,12 +554,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     suspend fun stopTranscoding(mediaSource: RemoteJellyfinMediaSource) {
-        if (mediaSource.playMethod == PlayMethod.TRANSCODE) {
+        if (
+            mediaSource.playMethod == PlayMethod.TRANSCODE &&
+            stoppedTranscodingSessionId != mediaSource.playSessionId
+        ) {
+            stoppedTranscodingSessionId = mediaSource.playSessionId
             withContext(Dispatchers.IO) {
-                hlsSegmentApi.stopEncodingProcess(
-                    deviceId = apiClient.deviceInfo.id,
-                    playSessionId = mediaSource.playSessionId,
-                )
+                runCatching {
+                    hlsSegmentApi.stopEncodingProcess(
+                        deviceId = apiClient.deviceInfo.id,
+                        playSessionId = mediaSource.playSessionId,
+                    )
+                }.onFailure { error ->
+                    Timber.e(error, "Failed to stop encoding process")
+                }
             }
         }
     }
@@ -661,12 +685,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         val player = playerOrNull ?: return
         when {
             // Skip to previous element
-            player.currentPosition <= Constants.MAX_SKIP_TO_PREV_MS -> viewModelScope.launch {
-                pause()
-                if (!queueManager.previous()) {
-                    // Skip to previous failed, go to start of video anyway
-                    playerOrNull?.seekTo(0)
-                    play()
+            player.currentPosition <= Constants.MAX_SKIP_TO_PREV_MS -> {
+                playbackSessionToken++
+                isHandlingPlaybackEnd = false
+                viewModelScope.launch {
+                    pause()
+                    if (!queueManager.previous()) {
+                        // Skip to previous failed, go to start of video anyway
+                        playerOrNull?.seekTo(0)
+                        play()
+                    }
                 }
             }
             // Rewind to start of track if not at the start already
@@ -675,25 +703,40 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     fun skipToNext() {
+        if (!queueManager.hasNext()) return
+        playbackSessionToken++
+        isHandlingPlaybackEnd = false
         viewModelScope.launch {
-            queueManager.next()
+            if (!queueManager.next()) {
+                _error.postValue("")
+            }
         }
     }
 
-    fun skipToPreviousImmediate(): Boolean {
+    fun skipToPreviousImmediate(onFailed: (() -> Unit)? = null): Boolean {
         if (!queueManager.hasPrevious()) return false
+        playbackSessionToken++
+        isHandlingPlaybackEnd = false
         shortsSwitchJob?.cancel()
         shortsSwitchJob = viewModelScope.launch {
-            queueManager.previous(startTime = Duration.ZERO)
+            if (!queueManager.previous(startTime = Duration.ZERO)) {
+                _error.postValue("")
+                onFailed?.invoke()
+            }
         }
         return true
     }
 
-    fun skipToNextImmediate(): Boolean {
+    fun skipToNextImmediate(onFailed: (() -> Unit)? = null): Boolean {
         if (!queueManager.hasNext()) return false
+        playbackSessionToken++
+        isHandlingPlaybackEnd = false
         shortsSwitchJob?.cancel()
         shortsSwitchJob = viewModelScope.launch {
-            queueManager.next(startTime = Duration.ZERO)
+            if (!queueManager.next(startTime = Duration.ZERO)) {
+                _error.postValue("")
+                onFailed?.invoke()
+            }
         }
         return true
     }
@@ -756,6 +799,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     fun stop() {
+        playbackSessionToken++
+        isHandlingPlaybackEnd = false
         pause()
         reportPlaybackStop()
         releasePlayer()
@@ -769,11 +814,48 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         audioManager.setStreamVolume(stream, scaled, 0)
     }
 
-    @Deprecated("Deprecated in Java")
-    @SuppressLint("SwitchIntDef")
-    override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) {
+    override fun onPlaybackStateChanged(playbackState: Int) {
         val player = playerOrNull ?: return
+        if (playbackState != Player.STATE_ENDED) {
+            isHandlingPlaybackEnd = false
+        }
+        handlePlayerStateUpdated(player, player.playWhenReady, playbackState)
 
+        if (playbackState == Player.STATE_ENDED && !isHandlingPlaybackEnd) {
+            isHandlingPlaybackEnd = true
+            handlePlaybackEnded(player, mediaSourceOrNull, playbackSessionToken)
+        }
+    }
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        val player = playerOrNull ?: return
+        handlePlayerStateUpdated(player, playWhenReady, player.playbackState)
+    }
+
+    override fun onRenderedFirstFrame() {
+        mediaSourceOrNull?.itemId?.let { _firstFrameRendered.value = it }
+    }
+
+    override fun onVideoSizeChanged(videoSize: VideoSize) {
+        val mediaSource = mediaSourceOrNull ?: return
+        if (videoSize.width <= 0 || videoSize.height <= 0) return
+        val durationSeconds = mediaSource.runTime.inWholeSeconds.takeIf { it > 0L }
+            ?: mediaSource.item?.runTimeTicks?.div(ShortsDetector.TICKS_PER_SECOND)
+        val detected = ShortsDetector.isShortFromVideoSize(
+            width = videoSize.width,
+            height = videoSize.height,
+            unappliedRotationDegrees = videoSize.unappliedRotationDegrees,
+            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+            durationSeconds = durationSeconds,
+        )
+        val previous = isCurrentItemShort
+        videoSizeShortOverride = detected
+        if (detected != previous) {
+            _shortModeUpdated.value = detected
+        }
+    }
+
+    private fun handlePlayerStateUpdated(player: ExoPlayer, playWhenReady: Boolean, playbackState: Int) {
         // Notify fragment of current state
         _playerState.value = playbackState
 
@@ -806,14 +888,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         updateMediaSessionPlaybackState()
 
         // Force update playback state and position
-        viewModelScope.launch {
-            when (playbackState) {
-                Player.STATE_READY, Player.STATE_BUFFERING -> {
-                    player.reportPlaybackState()
-                }
-                Player.STATE_ENDED -> {
-                    handlePlaybackEnded(player)
-                }
+        if (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) {
+            viewModelScope.launch {
+                player.reportPlaybackState()
             }
         }
     }
@@ -841,28 +918,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    private suspend fun handlePlaybackEnded(player: ExoPlayer) {
-        val mediaSource = mediaSourceOrNull
-        val isShort = ShortsDetector.isShort(mediaSource)
+    private fun handlePlaybackEnded(
+        player: ExoPlayer,
+        mediaSource: JellyfinMediaSource?,
+        endSessionToken: Int,
+    ) {
+        val isShort = isCurrentItemShort
         val action = PlaybackEndPolicy.resolve(
             isShort = isShort,
-            shortsModeEnabled = appPreferences.exoPlayerShortsSwipeMode,
             autoPlayNextEnabled = appPreferences.exoPlayerAutoPlayNext,
             shortsLoopEnabled = appPreferences.exoPlayerShortsLoop,
             serverAutoPlayNextEpisodeEnabled = autoPlayNextEpisodeEnabled,
             hasNext = queueManager.hasNext(),
+            autoPlayNextPreferenceSet = appPreferences.hasExplicitAutoPlayNextPreference,
         )
         when (action) {
             PlaybackEndAction.AUTO_NEXT -> {
                 reportPlaybackStop()
-                if (!queueManager.next(startTime = if (isShort) Duration.ZERO else null)) {
-                    releasePlayer()
+                viewModelScope.launch {
+                    val advanced = queueManager.next(startTime = if (isShort) Duration.ZERO else null)
+                    if (endSessionToken == playbackSessionToken && !advanced) {
+                        if (!queueManager.hasNext()) {
+                            releasePlayer()
+                        } else {
+                            isHandlingPlaybackEnd = false
+                            _error.postValue("")
+                        }
+                    }
                 }
             }
             PlaybackEndAction.LOOP_CURRENT -> {
-                markPlayedOnce(mediaSource)
+                // Seek and resume immediately before network IO so looping never stalls
                 player.seekTo(0L)
                 player.playWhenReady = true
+                isHandlingPlaybackEnd = false
+                viewModelScope.launch {
+                    markPlayedOnce(mediaSource)
+                }
             }
             PlaybackEndAction.STOP_AND_CLOSE -> {
                 reportPlaybackStop()

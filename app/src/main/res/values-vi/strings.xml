@@ -205,8 +205,9 @@
     <string name="pref_exoplayer_shorts_loop">Tự lặp lại Shorts khi không tự chuyển</string>
     <string name="pref_exoplayer_shorts_loop_summary">Phát lặp lại clip Shorts hiện tại khi tắt tự động chuyển tiếp hoặc đã đến clip cuối</string>
     <string name="player_auto_next_toggle">Tự động chuyển tiếp</string>
-    <string name="player_auto_next_on">Tự động chuyển tiếp: Bật</string>
-    <string name="player_auto_next_off">Tự động chuyển tiếp: Tắt</string>
+    <string name="player_auto_next_on">Khi xem xong: Tự chuyển clip tiếp theo</string>
+    <string name="player_auto_next_loop">Khi xem xong: Tự lặp lại</string>
+    <string name="player_auto_next_off">Khi xem xong: Dừng phát</string>
     <string name="shorts_badge_label">SHORTS</string>
     <string name="shorts_prev_clip">Short trước</string>
     <string name="shorts_next_clip">Short tiếp</string>
@@ -215,6 +216,7 @@
     <string name="shorts_brightness_auto">Tự động</string>
     <string name="shorts_loop_on">Lặp</string>
     <string name="shorts_loop_off">Tự chuyển</string>
+    <string name="shorts_end_stop">Dừng</string>
     <string name="shorts_more_controls">Điều khiển</string>
     <string name="shorts_swipe_hint_drag_next">Vuốt lên để xem Short tiếp theo</string>
     <string name="shorts_swipe_hint_drag_prev">Vuốt xuống để xem Short trước</string>

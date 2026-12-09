@@ -30,6 +30,7 @@ import org.jellyfin.mobile.player.ui.SiblingCandidate
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.systemApi
+import org.jellyfin.sdk.api.client.extensions.userLibraryApi
 import org.jellyfin.sdk.api.client.extensions.videosApi
 import org.jellyfin.sdk.api.operations.VideosApi
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -214,9 +215,12 @@ class QueueManager(
             enableDirectPlay = enableDirectPlay,
             enableDirectStream = enableDirectStream,
         ).onSuccess { jellyfinMediaSource ->
-            // Ensure transcoding of the current element is stopped
-            getCurrentMediaSourceOrNull()?.let { oldMediaSource ->
-                viewModel.stopTranscoding(oldMediaSource as RemoteJellyfinMediaSource)
+            // Report stop when switching items and ensure previous transcoding is stopped once
+            (getCurrentMediaSourceOrNull() as? RemoteJellyfinMediaSource)?.let { oldMediaSource ->
+                if (oldMediaSource.itemId != jellyfinMediaSource.itemId) {
+                    viewModel.reportPlaybackStop(oldMediaSource)
+                }
+                viewModel.stopTranscoding(oldMediaSource)
             }
 
             _currentMediaSource.value = jellyfinMediaSource
@@ -325,10 +329,11 @@ class QueueManager(
         if (!hasPrevious()) return false
 
         resetPlaybackFallback()
+        val previousIndex = currentQueueIndex
         val targetItemId = currentQueue[--currentQueueIndex]
         publishQueuePosition()
 
-        when (val currentMediaSource = getCurrentMediaSourceOrNull()) {
+        val error = when (val currentMediaSource = getCurrentMediaSourceOrNull()) {
             is LocalJellyfinMediaSource -> startDownloadPlayback(
                 itemId = targetItemId,
                 startTime = startTime,
@@ -340,11 +345,12 @@ class QueueManager(
                 maxStreamingBitrate = currentMediaSource.maxStreamingBitrate,
                 startTime = startTime,
             )
-            null -> {
-                currentQueueIndex++
-                publishQueuePosition()
-                return false
-            }
+            null -> PlayerException.UnsupportedContent()
+        }
+        if (error != null) {
+            currentQueueIndex = previousIndex
+            publishQueuePosition()
+            return false
         }
         return true
     }
@@ -353,10 +359,11 @@ class QueueManager(
         if (!hasNext()) return false
 
         resetPlaybackFallback()
+        val previousIndex = currentQueueIndex
         val targetItemId = currentQueue[++currentQueueIndex]
         publishQueuePosition()
 
-        when (val currentMediaSource = getCurrentMediaSourceOrNull()) {
+        val error = when (val currentMediaSource = getCurrentMediaSourceOrNull()) {
             is LocalJellyfinMediaSource -> startDownloadPlayback(
                 itemId = targetItemId,
                 startTime = startTime,
@@ -368,11 +375,12 @@ class QueueManager(
                 maxStreamingBitrate = currentMediaSource.maxStreamingBitrate,
                 startTime = startTime,
             )
-            null -> {
-                currentQueueIndex--
-                publishQueuePosition()
-                return false
-            }
+            null -> PlayerException.UnsupportedContent()
+        }
+        if (error != null) {
+            currentQueueIndex = previousIndex
+            publishQueuePosition()
+            return false
         }
         return true
     }
@@ -386,8 +394,8 @@ class QueueManager(
         val sessionToken = queueSessionToken
         siblingQueueFetchedForSession = true
 
-        val items = withContext(Dispatchers.IO) {
-            fetchSiblingItems(item, queryParentId, isEpisode)
+        val candidates = withContext(Dispatchers.IO) {
+            fetchSiblingCandidates(item, queryParentId, isEpisode)
         } ?: return false
 
         val isStaleSession = sessionToken != queueSessionToken ||
@@ -399,7 +407,7 @@ class QueueManager(
             currentItemId = mediaSource.itemId,
             currentIsShort = ShortsDetector.isShort(mediaSource),
             isEpisode = isEpisode,
-            candidates = items.map { SiblingCandidate(it.id, ShortsDetector.isShort(it)) },
+            candidates = candidates,
         )
         val index = ids.indexOf(mediaSource.itemId)
         val updated = ids.size > 1 && index >= 0
@@ -411,44 +419,117 @@ class QueueManager(
         return updated
     }
 
-    private suspend fun fetchSiblingItems(
+    private data class SiblingQueryScope(
+        val items: List<BaseItemDto>,
+        val parentId: UUID,
+        val recursive: Boolean,
+        val itemTypes: Set<BaseItemKind>,
+    )
+
+    private suspend fun fetchSiblingCandidates(
         item: BaseItemDto,
         queryParentId: UUID,
         isEpisode: Boolean,
-    ): List<BaseItemDto>? {
-        val includeItemTypes = if (isEpisode) {
-            setOf(BaseItemKind.EPISODE)
-        } else {
-            setOf(BaseItemKind.VIDEO, BaseItemKind.MOVIE, BaseItemKind.EPISODE, BaseItemKind.MUSIC_VIDEO)
-        }
+    ): List<SiblingCandidate>? {
         val sortBy = if (isEpisode) {
             listOf(ItemSortBy.PARENT_INDEX_NUMBER, ItemSortBy.INDEX_NUMBER, ItemSortBy.SORT_NAME)
         } else {
             listOf(ItemSortBy.DATE_CREATED, ItemSortBy.SORT_NAME)
         }
         val sortOrder = if (isEpisode) listOf(SortOrder.ASCENDING) else listOf(SortOrder.DESCENDING)
+        val defaultTypes = if (isEpisode) setOf(BaseItemKind.EPISODE) else VIDEO_SIBLING_TYPES
 
-        suspend fun query(targetParentId: UUID, recursive: Boolean): List<BaseItemDto>? = runCatching {
-            val response by apiClient.itemsApi.getItems(
-                parentId = targetParentId,
-                recursive = recursive,
-                includeItemTypes = includeItemTypes,
-                sortBy = sortBy,
-                sortOrder = sortOrder,
-                fields = setOf(ItemFields.MEDIA_SOURCES),
-                limit = SIBLING_QUEUE_LIMIT,
-            )
-            response.items
-        }.getOrNull()
+        val initialItems = querySiblingItems(queryParentId, false, defaultTypes, sortBy, sortOrder) ?: return null
+        var scope = SiblingQueryScope(initialItems, queryParentId, recursive = false, itemTypes = defaultTypes)
 
-        val items = query(queryParentId, recursive = false) ?: return null
-        val seriesId = item.seriesId
-        return if (isEpisode && items.size <= 1 && seriesId != null) {
-            query(seriesId, recursive = true)?.takeIf { it.isNotEmpty() } ?: items
+        if (scope.items.size <= 1) {
+            scope = resolveFallbackSiblingScope(item, queryParentId, isEpisode, sortBy, sortOrder) ?: scope
+        }
+
+        val primaryCandidates = scope.items.map { SiblingCandidate(it.id, ShortsDetector.isShort(it)) }
+        if (scope.items.size < SIBLING_QUEUE_LIMIT || primaryCandidates.any { it.id == item.id }) {
+            return primaryCandidates
+        }
+
+        val adjacentItems = querySiblingItems(
+            targetParentId = scope.parentId,
+            recursive = scope.recursive,
+            includeItemTypes = scope.itemTypes,
+            sortBy = sortBy,
+            sortOrder = sortOrder,
+            adjacentTo = item.id,
+        ).orEmpty()
+        val adjacentCandidates = adjacentItems.map { SiblingCandidate(it.id, ShortsDetector.isShort(it)) }
+        return QueueSiblingSelector.mergeWithAdjacent(item.id, primaryCandidates, adjacentCandidates)
+    }
+
+    private suspend fun resolveFallbackSiblingScope(
+        item: BaseItemDto,
+        queryParentId: UUID,
+        isEpisode: Boolean,
+        sortBy: List<ItemSortBy>,
+        sortOrder: List<SortOrder>,
+    ): SiblingQueryScope? {
+        if (isEpisode) {
+            val seriesId = item.seriesId ?: return null
+            val seriesTypes = setOf(BaseItemKind.EPISODE)
+            val seriesItems = querySiblingItems(seriesId, true, seriesTypes, sortBy, sortOrder)
+                ?.takeIf { it.size > 1 }
+                ?: return null
+            return SiblingQueryScope(seriesItems, seriesId, recursive = true, itemTypes = seriesTypes)
+        }
+
+        val preferredTypes = if (item.type in VIDEO_SIBLING_TYPES) setOf(item.type) else VIDEO_SIBLING_TYPES
+        queryWithTypeFallback(queryParentId, preferredTypes, sortBy, sortOrder)?.let { return it }
+
+        val parentItem = runCatching { apiClient.userLibraryApi.getItem(queryParentId).content }.getOrNull()
+            ?: return null
+        val grandParentId = parentItem.parentId ?: return null
+        return if (parentItem.type !in NON_TRAVERSABLE_PARENT_TYPES) {
+            queryWithTypeFallback(grandParentId, preferredTypes, sortBy, sortOrder)
         } else {
-            items
+            null
         }
     }
+
+    private suspend fun queryWithTypeFallback(
+        targetParentId: UUID,
+        preferredTypes: Set<BaseItemKind>,
+        sortBy: List<ItemSortBy>,
+        sortOrder: List<SortOrder>,
+    ): SiblingQueryScope? {
+        val preferredItems = querySiblingItems(targetParentId, true, preferredTypes, sortBy, sortOrder)
+        if (preferredItems != null && preferredItems.size > 1) {
+            return SiblingQueryScope(preferredItems, targetParentId, recursive = true, itemTypes = preferredTypes)
+        }
+        if (preferredTypes == VIDEO_SIBLING_TYPES) return null
+        val allVideoItems = querySiblingItems(targetParentId, true, VIDEO_SIBLING_TYPES, sortBy, sortOrder)
+        return allVideoItems?.takeIf { it.size > 1 }?.let {
+            SiblingQueryScope(it, targetParentId, recursive = true, itemTypes = VIDEO_SIBLING_TYPES)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun querySiblingItems(
+        targetParentId: UUID,
+        recursive: Boolean,
+        includeItemTypes: Set<BaseItemKind>,
+        sortBy: List<ItemSortBy>,
+        sortOrder: List<SortOrder>,
+        adjacentTo: UUID? = null,
+    ): List<BaseItemDto>? = runCatching {
+        val response by apiClient.itemsApi.getItems(
+            parentId = targetParentId,
+            recursive = recursive,
+            includeItemTypes = includeItemTypes,
+            sortBy = sortBy,
+            sortOrder = sortOrder,
+            adjacentTo = adjacentTo,
+            fields = setOf(ItemFields.MEDIA_SOURCES),
+            limit = SIBLING_QUEUE_LIMIT,
+        )
+        response.items
+    }.getOrNull()
 
     /**
      * Builds the [MediaSource] to be played by ExoPlayer.
@@ -639,6 +720,17 @@ class QueueManager(
     companion object {
         private const val MAX_PLAYBACK_RETRIES = 3
         private const val PLAYBACK_RETRY_RESET_MS = 30_000L
-        private const val SIBLING_QUEUE_LIMIT = 200
+        private const val SIBLING_QUEUE_LIMIT = 300
+        private val VIDEO_SIBLING_TYPES = setOf(
+            BaseItemKind.VIDEO,
+            BaseItemKind.MOVIE,
+            BaseItemKind.EPISODE,
+            BaseItemKind.MUSIC_VIDEO,
+        )
+        private val NON_TRAVERSABLE_PARENT_TYPES = setOf(
+            BaseItemKind.COLLECTION_FOLDER,
+            BaseItemKind.USER_ROOT_FOLDER,
+            BaseItemKind.AGGREGATE_FOLDER,
+        )
     }
 }

@@ -23,6 +23,30 @@ class ShortsPlayerHelperTest {
     }
 
     @Test
+    fun `detects rotated portrait shorts and video size aspect ratio accurately`() {
+        assertTrue(ShortsDetector.isShort(1920, 1080, 45L, rotationDegrees = 90))
+        assertTrue(ShortsDetector.isShort(1920, 1080, 45L, rotationDegrees = 270))
+        assertTrue(ShortsDetector.isShort(1920, 1080, 45L, rotationDegrees = -90))
+        assertFalse(ShortsDetector.isShort(1920, 1080, 45L, rotationDegrees = 0))
+        assertFalse(ShortsDetector.isShort(1920, 1080, 45L, rotationDegrees = 180))
+        assertFalse(ShortsDetector.isShort(1920, 1080, 200L, rotationDegrees = 90))
+        assertFalse(ShortsDetector.isShort(1080, 1920, 45L, rotationDegrees = 90))
+
+        assertTrue(ShortsDetector.isShort(1920, 1080, 45L, aspectRatioString = "9:16"))
+        assertTrue(ShortsDetector.isShort(null, null, 45L, aspectRatioString = "9:16"))
+        assertTrue(ShortsDetector.isShort(null, null, 45L, aspectRatioString = "0.5625"))
+        assertFalse(ShortsDetector.isShort(null, null, 45L, aspectRatioString = "16:9"))
+        assertFalse(ShortsDetector.isShort(null, null, 45L, aspectRatioString = "invalid"))
+
+        assertTrue(ShortsDetector.isShortFromVideoSize(1080, 1920, 0, 1f, 60L))
+        assertTrue(ShortsDetector.isShortFromVideoSize(1920, 1080, 90, 1f, 60L))
+        assertTrue(ShortsDetector.isShortFromVideoSize(1920, 1080, 270, 1f, 60L))
+        assertFalse(ShortsDetector.isShortFromVideoSize(1920, 1080, 0, 1f, 60L))
+        assertFalse(ShortsDetector.isShortFromVideoSize(1080, 1920, 0, 1f, 300L))
+        assertFalse(ShortsDetector.isShortFromVideoSize(0, 1920, 0, 1f, 60L))
+    }
+
+    @Test
     fun `splits vertical gestures into left brightness, center switch, and right volume`() {
         val width = 1000
         assertEquals(
@@ -193,7 +217,6 @@ class ShortsPlayerHelperTest {
             PlaybackEndAction.AUTO_NEXT,
             PlaybackEndPolicy.resolve(
                 isShort = true,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = true,
                 shortsLoopEnabled = true,
                 serverAutoPlayNextEpisodeEnabled = false,
@@ -204,7 +227,6 @@ class ShortsPlayerHelperTest {
             PlaybackEndAction.LOOP_CURRENT,
             PlaybackEndPolicy.resolve(
                 isShort = true,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = true,
                 shortsLoopEnabled = true,
                 serverAutoPlayNextEpisodeEnabled = false,
@@ -215,7 +237,6 @@ class ShortsPlayerHelperTest {
             PlaybackEndAction.STOP_AND_CLOSE,
             PlaybackEndPolicy.resolve(
                 isShort = true,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = true,
                 shortsLoopEnabled = false,
                 serverAutoPlayNextEpisodeEnabled = false,
@@ -230,31 +251,30 @@ class ShortsPlayerHelperTest {
             PlaybackEndAction.LOOP_CURRENT,
             PlaybackEndPolicy.resolve(
                 isShort = true,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = false,
                 shortsLoopEnabled = true,
                 serverAutoPlayNextEpisodeEnabled = false,
                 hasNext = true,
             ),
         )
+        // Loop works on Shorts independently of server next-episode auto-play
+        assertEquals(
+            PlaybackEndAction.LOOP_CURRENT,
+            PlaybackEndPolicy.resolve(
+                isShort = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = true,
+                hasNext = true,
+                autoPlayNextPreferenceSet = false,
+            ),
+        )
         assertEquals(
             PlaybackEndAction.STOP_AND_CLOSE,
             PlaybackEndPolicy.resolve(
                 isShort = true,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = false,
                 shortsLoopEnabled = false,
-                serverAutoPlayNextEpisodeEnabled = false,
-                hasNext = true,
-            ),
-        )
-        assertEquals(
-            PlaybackEndAction.STOP_AND_CLOSE,
-            PlaybackEndPolicy.resolve(
-                isShort = true,
-                shortsModeEnabled = false,
-                autoPlayNextEnabled = false,
-                shortsLoopEnabled = true,
                 serverAutoPlayNextEpisodeEnabled = true,
                 hasNext = true,
             ),
@@ -262,51 +282,175 @@ class ShortsPlayerHelperTest {
     }
 
     @Test
-    fun `resolves playback end action for long videos`() {
+    fun `resolves playback end action for long videos respecting explicit app preference`() {
         assertEquals(
             PlaybackEndAction.AUTO_NEXT,
             PlaybackEndPolicy.resolve(
                 isShort = false,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = true,
                 shortsLoopEnabled = true,
                 serverAutoPlayNextEpisodeEnabled = false,
                 hasNext = true,
+                autoPlayNextPreferenceSet = true,
             ),
         )
+        // Explicit app OFF overrides server auto-play next episode
         assertEquals(
-            PlaybackEndAction.AUTO_NEXT,
+            PlaybackEndAction.STOP_AND_CLOSE,
             PlaybackEndPolicy.resolve(
                 isShort = false,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = false,
                 shortsLoopEnabled = true,
                 serverAutoPlayNextEpisodeEnabled = true,
                 hasNext = true,
+                autoPlayNextPreferenceSet = true,
+            ),
+        )
+        // Unset app preference still falls back to server auto-play next episode
+        assertEquals(
+            PlaybackEndAction.AUTO_NEXT,
+            PlaybackEndPolicy.resolve(
+                isShort = false,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+                serverAutoPlayNextEpisodeEnabled = true,
+                hasNext = true,
+                autoPlayNextPreferenceSet = false,
             ),
         )
         assertEquals(
             PlaybackEndAction.STOP_AND_CLOSE,
             PlaybackEndPolicy.resolve(
                 isShort = false,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = false,
                 shortsLoopEnabled = true,
                 serverAutoPlayNextEpisodeEnabled = false,
                 hasNext = true,
+                autoPlayNextPreferenceSet = false,
             ),
         )
         assertEquals(
             PlaybackEndAction.STOP_AND_CLOSE,
             PlaybackEndPolicy.resolve(
                 isShort = false,
-                shortsModeEnabled = true,
                 autoPlayNextEnabled = true,
                 shortsLoopEnabled = true,
                 serverAutoPlayNextEpisodeEnabled = true,
                 hasNext = false,
+                autoPlayNextPreferenceSet = true,
             ),
         )
+    }
+
+    @Test
+    fun `resolves display states consistently for shorts and long videos`() {
+        assertEquals(
+            EndBehaviorDisplayState.AUTO_NEXT,
+            PlaybackEndPolicy.resolveDisplayState(
+                isShort = true,
+                autoPlayNextEnabled = true,
+                shortsLoopEnabled = true,
+            ),
+        )
+        assertEquals(
+            EndBehaviorDisplayState.LOOP,
+            PlaybackEndPolicy.resolveDisplayState(
+                isShort = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+            ),
+        )
+        assertEquals(
+            EndBehaviorDisplayState.STOP,
+            PlaybackEndPolicy.resolveDisplayState(
+                isShort = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = false,
+            ),
+        )
+        assertEquals(
+            EndBehaviorDisplayState.STOP,
+            PlaybackEndPolicy.resolveDisplayState(
+                isShort = false,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `resolves toggle transitions consistently for shorts and long videos`() {
+        // Shorts toggle alternates AUTO_NEXT <-> LOOP (and STOP -> AUTO_NEXT)
+        assertEquals(
+            EndBehaviorDisplayState.LOOP,
+            PlaybackEndPolicy.resolveNextToggleState(
+                isShort = true,
+                autoPlayNextEnabled = true,
+                shortsLoopEnabled = false,
+            ),
+        )
+        assertEquals(
+            EndBehaviorDisplayState.AUTO_NEXT,
+            PlaybackEndPolicy.resolveNextToggleState(
+                isShort = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+            ),
+        )
+        assertEquals(
+            EndBehaviorDisplayState.AUTO_NEXT,
+            PlaybackEndPolicy.resolveNextToggleState(
+                isShort = true,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = false,
+            ),
+        )
+
+        // Long videos toggle alternates AUTO_NEXT <-> STOP
+        assertEquals(
+            EndBehaviorDisplayState.STOP,
+            PlaybackEndPolicy.resolveNextToggleState(
+                isShort = false,
+                autoPlayNextEnabled = true,
+                shortsLoopEnabled = true,
+            ),
+        )
+        assertEquals(
+            EndBehaviorDisplayState.AUTO_NEXT,
+            PlaybackEndPolicy.resolveNextToggleState(
+                isShort = false,
+                autoPlayNextEnabled = false,
+                shortsLoopEnabled = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `merges adjacent candidates when current item falls outside top primary window`() {
+        val newest1 = UUID.randomUUID()
+        val newest2 = UUID.randomUUID()
+        val prevOld = UUID.randomUUID()
+        val currentOld = UUID.randomUUID()
+        val nextOld = UUID.randomUUID()
+
+        val primary = listOf(
+            SiblingCandidate(newest1, isShort = true),
+            SiblingCandidate(newest2, isShort = true),
+        )
+        val adjacent = listOf(
+            SiblingCandidate(prevOld, isShort = true),
+            SiblingCandidate(currentOld, isShort = true),
+            SiblingCandidate(nextOld, isShort = true),
+            SiblingCandidate(newest1, isShort = true),
+        )
+
+        val merged = QueueSiblingSelector.mergeWithAdjacent(currentOld, primary, adjacent)
+        val ids = QueueSiblingSelector.selectQueueIds(currentOld, currentIsShort = true, isEpisode = false, merged)
+        assertEquals(listOf(prevOld, currentOld, nextOld, newest1, newest2), ids)
+
+        // When current item is already in primary, keep primary ordering untouched
+        val untouched = QueueSiblingSelector.mergeWithAdjacent(newest2, primary, adjacent)
+        assertEquals(primary, untouched)
     }
 
     @Test

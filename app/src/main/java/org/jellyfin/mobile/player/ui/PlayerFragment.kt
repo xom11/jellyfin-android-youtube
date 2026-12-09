@@ -42,6 +42,7 @@ import org.jellyfin.mobile.player.PlayerException
 import org.jellyfin.mobile.player.PlayerViewModel
 import org.jellyfin.mobile.player.interaction.PlayOptions
 import org.jellyfin.mobile.player.interaction.PlayerWebPreferences
+import org.jellyfin.mobile.player.source.JellyfinMediaSource
 import org.jellyfin.mobile.player.ui.playermenuhelper.PlayerMenuHelper
 import org.jellyfin.mobile.utils.AndroidVersion
 import org.jellyfin.mobile.utils.BackPressInterceptor
@@ -92,6 +93,9 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
     val isCenterSwipeSwitchActive: Boolean
         get() = !isMinimized && appPreferences.exoPlayerShortsSwipeMode
+
+    val isCurrentVideoShort: Boolean
+        get() = viewModel.isCurrentItemShort
 
     val isCurrentShortMode: Boolean
         get() = !isMinimized && appPreferences.exoPlayerShortsSwipeMode && viewModel.isCurrentItemShort
@@ -170,50 +174,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             requireContext().toast(safeMessage)
         }
         viewModel.queueManager.currentMediaSource.observe(this) { mediaSource ->
-            val isShort = appPreferences.exoPlayerShortsSwipeMode && ShortsDetector.isShort(mediaSource)
-            val isPhone = resources.configuration.smallestScreenWidthDp < PHONE_MIN_SW_DP
-            if (isMinimized) {
-                miniPlayerHelper?.reclamp(currentAspectRatio(), lastSystemInsets)
-            } else {
-                when {
-                    isShort -> {
-                        playerFullscreenHelper.enableFullscreen()
-                        if (isPhone) {
-                            requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                            wasInShortsOrientation = true
-                        }
-                    }
-                    wasInShortsOrientation -> {
-                        wasInShortsOrientation = false
-                        requireActivity().requestedOrientation = when {
-                            mediaSource.selectedVideoStream?.isLandscape != false &&
-                                appPreferences.exoPlayerStartLandscapeVideoInLandscape -> {
-                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                            }
-                            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        }
-                    }
-                    mediaSource.selectedVideoStream?.isLandscape == false -> {
-                        playerFullscreenHelper.enableFullscreen()
-                    }
-                    appPreferences.exoPlayerStartLandscapeVideoInLandscape -> {
-                        requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    }
-                }
-                if (_playerBinding != null) {
-                    playerView.controllerAutoShow = !isShort
-                    if (isShort) {
-                        playerView.hideController()
-                    }
-                }
-            }
-
-            // Update title and player menus
-            val title = mediaSource.getName(requireContext())
-            toolbar.title = title
-            _playerBinding?.miniTitle?.text = title
-            shortsHudHelper?.bindMedia(title, isShort)
-            playerMenus?.onQueueItemChanged(mediaSource, viewModel.queueManager.hasNext())
+            applyMediaSourceToUi(mediaSource)
         }
 
         // Handle fragment arguments, extract playback options and start playback
@@ -325,8 +286,12 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             fragment = this,
             binding = playerBinding,
             appPreferences = appPreferences,
-            onSwitchPrevious = { viewModel.skipToPreviousImmediate() },
-            onSwitchNext = { viewModel.skipToNextImmediate() },
+            onSwitchPrevious = {
+                viewModel.skipToPreviousImmediate(onFailed = { shortsHudHelper?.onSwitchFailed() })
+            },
+            onSwitchNext = {
+                viewModel.skipToNextImmediate(onFailed = { shortsHudHelper?.onSwitchFailed() })
+            },
             onShowFullControls = { playerView.showController() },
             currentProgressPromille = {
                 val player = viewModel.playerOrNull
@@ -347,6 +312,13 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
             shortsHudHelper?.bindQueuePosition(position)
             playerMenus?.updateQueueNavigation(position.hasNext)
         }
+        viewModel.firstFrameRendered.observe(viewLifecycleOwner) { itemId ->
+            shortsHudHelper?.onFirstFrameRendered(itemId)
+        }
+        viewModel.shortModeUpdated.observe(viewLifecycleOwner) { _ ->
+            viewModel.mediaSourceOrNull?.let(::applyMediaSourceToUi)
+        }
+        viewModel.mediaSourceOrNull?.let(::applyMediaSourceToUi)
         miniPlayerHelper = MiniPlayerHelper(
             playerContainer = requireMainActivity().getPlayerContainer(),
             miniOverlay = playerBinding.miniPlayerOverlay,
@@ -556,15 +528,80 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         }
     }
 
-    fun onToggleAutoPlayNext(): Boolean {
-        val enabled = !appPreferences.exoPlayerAutoPlayNext
-        appPreferences.exoPlayerAutoPlayNext = enabled
-        if (!enabled) {
-            appPreferences.exoPlayerShortsLoop = true
+    fun onToggleEndBehavior(): EndBehaviorDisplayState {
+        val nextState = PlaybackEndPolicy.resolveNextToggleState(
+            isShort = isCurrentVideoShort,
+            autoPlayNextEnabled = appPreferences.exoPlayerAutoPlayNext,
+            shortsLoopEnabled = appPreferences.exoPlayerShortsLoop,
+        )
+        when (nextState) {
+            EndBehaviorDisplayState.AUTO_NEXT -> {
+                appPreferences.exoPlayerAutoPlayNext = true
+            }
+            EndBehaviorDisplayState.LOOP -> {
+                appPreferences.exoPlayerAutoPlayNext = false
+                appPreferences.exoPlayerShortsLoop = true
+            }
+            EndBehaviorDisplayState.STOP -> {
+                appPreferences.exoPlayerAutoPlayNext = false
+            }
         }
         playerMenus?.refreshAutoPlayNext()
         shortsHudHelper?.refreshAutoPlayNext()
-        return enabled
+        return nextState
+    }
+
+    private fun applyMediaSourceToUi(mediaSource: JellyfinMediaSource) {
+        val isShort = appPreferences.exoPlayerShortsSwipeMode && viewModel.isCurrentItemShort
+        if (isMinimized) {
+            miniPlayerHelper?.reclamp(currentAspectRatio(), lastSystemInsets)
+        } else {
+            applyMediaOrientationAndFullscreen(mediaSource, isShort)
+        }
+
+        if (_playerBinding == null || _playerControlsBinding == null) return
+
+        // Update title and player menus
+        val title = mediaSource.getName(requireContext())
+        toolbar.title = title
+        playerBinding.miniTitle.text = title
+        shortsHudHelper?.bindMedia(mediaSource.itemId, title, isShort)
+        playerMenus?.onQueueItemChanged(mediaSource, viewModel.queueManager.hasNext())
+    }
+
+    private fun applyMediaOrientationAndFullscreen(mediaSource: JellyfinMediaSource, isShort: Boolean) {
+        val isPhone = resources.configuration.smallestScreenWidthDp < PHONE_MIN_SW_DP
+        when {
+            isShort -> {
+                playerFullscreenHelper.enableFullscreen()
+                if (isPhone) {
+                    requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    wasInShortsOrientation = true
+                }
+            }
+            wasInShortsOrientation -> {
+                wasInShortsOrientation = false
+                requireActivity().requestedOrientation = when {
+                    mediaSource.selectedVideoStream?.isLandscape != false &&
+                        appPreferences.exoPlayerStartLandscapeVideoInLandscape -> {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                    else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+            }
+            mediaSource.selectedVideoStream?.isLandscape == false -> {
+                playerFullscreenHelper.enableFullscreen()
+            }
+            appPreferences.exoPlayerStartLandscapeVideoInLandscape -> {
+                requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+        if (_playerBinding != null) {
+            playerView.controllerAutoShow = !isShort
+            if (isShort) {
+                playerView.hideController()
+            }
+        }
     }
 
     fun onCenterVerticalSwipeDrag(rawDeltaY: Float) {

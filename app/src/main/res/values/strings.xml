@@ -216,8 +216,9 @@
     <string name="pref_exoplayer_shorts_loop">Loop Shorts when auto-next is off</string>
     <string name="pref_exoplayer_shorts_loop_summary">Repeat the current Short when auto-play next is disabled or at the end of the queue</string>
     <string name="player_auto_next_toggle">Auto-play next</string>
-    <string name="player_auto_next_on">Auto-play next: ON</string>
-    <string name="player_auto_next_off">Auto-play next: OFF</string>
+    <string name="player_auto_next_on">When finished: Auto-play next</string>
+    <string name="player_auto_next_loop">When finished: Loop</string>
+    <string name="player_auto_next_off">When finished: Stop</string>
     <string name="shorts_badge_label">SHORTS</string>
     <string name="shorts_prev_clip">Previous Short</string>
     <string name="shorts_next_clip">Next Short</string>
@@ -226,6 +227,7 @@
     <string name="shorts_brightness_auto">Auto</string>
     <string name="shorts_loop_on">Loop</string>
     <string name="shorts_loop_off">Auto-next</string>
+    <string name="shorts_end_stop">Stop</string>
     <string name="shorts_more_controls">Controls</string>
     <string name="shorts_swipe_hint_drag_next">Swipe up for next Short</string>
     <string name="shorts_swipe_hint_drag_prev">Swipe down for previous Short</string>

@@ -163,25 +163,56 @@ class PlayerMenus(
             dismissPlaybackInfo()
         }
         autoNextButton.setOnClickListener {
-            val enabled = fragment.onToggleAutoPlayNext()
-            context.toast(if (enabled) R.string.player_auto_next_on else R.string.player_auto_next_off)
+            val state = fragment.onToggleEndBehavior()
+            val toastRes = when (state) {
+                EndBehaviorDisplayState.AUTO_NEXT -> R.string.player_auto_next_on
+                EndBehaviorDisplayState.LOOP -> R.string.player_auto_next_loop
+                EndBehaviorDisplayState.STOP -> R.string.player_auto_next_off
+            }
+            context.toast(toastRes)
         }
         refreshAutoPlayNext()
 
         fragment.setPlayerMenuHelper(playerMenuHelper)
     }
 
+    private data class AutoNextButtonStyle(
+        val iconRes: Int,
+        val alpha: Float,
+        val tintColorRes: Int,
+        val descriptionRes: Int,
+    )
+
     fun refreshAutoPlayNext() {
-        val enabled = appPreferences.exoPlayerAutoPlayNext
-        autoNextButton.alpha = if (enabled) 1f else AUTO_NEXT_DISABLED_ALPHA
-        val tintColor = ContextCompat.getColor(
-            context,
-            if (enabled) R.color.jellyfin_accent else android.R.color.white,
+        val state = PlaybackEndPolicy.resolveDisplayState(
+            isShort = fragment.isCurrentVideoShort,
+            autoPlayNextEnabled = appPreferences.exoPlayerAutoPlayNext,
+            shortsLoopEnabled = appPreferences.exoPlayerShortsLoop,
         )
-        autoNextButton.imageTintList = ColorStateList.valueOf(tintColor)
-        autoNextButton.contentDescription = context.getString(
-            if (enabled) R.string.player_auto_next_on else R.string.player_auto_next_off,
-        )
+        val style = when (state) {
+            EndBehaviorDisplayState.AUTO_NEXT -> AutoNextButtonStyle(
+                iconRes = R.drawable.ic_autonext_white_24dp,
+                alpha = 1f,
+                tintColorRes = R.color.jellyfin_accent,
+                descriptionRes = R.string.player_auto_next_on,
+            )
+            EndBehaviorDisplayState.LOOP -> AutoNextButtonStyle(
+                iconRes = R.drawable.ic_repeat_white_24dp,
+                alpha = 1f,
+                tintColorRes = android.R.color.white,
+                descriptionRes = R.string.player_auto_next_loop,
+            )
+            EndBehaviorDisplayState.STOP -> AutoNextButtonStyle(
+                iconRes = R.drawable.ic_autonext_white_24dp,
+                alpha = AUTO_NEXT_DISABLED_ALPHA,
+                tintColorRes = android.R.color.white,
+                descriptionRes = R.string.player_auto_next_off,
+            )
+        }
+        autoNextButton.setImageResource(style.iconRes)
+        autoNextButton.alpha = style.alpha
+        autoNextButton.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, style.tintColorRes))
+        autoNextButton.contentDescription = context.getString(style.descriptionRes)
     }
 
     fun updateQueueNavigation(hasNext: Boolean) {
@@ -191,6 +222,7 @@ class PlayerMenus(
     fun onQueueItemChanged(mediaSource: JellyfinMediaSource, hasNext: Boolean) {
         // previousButton is always enabled and will rewind if at the start of the queue
         updateQueueNavigation(hasNext)
+        refreshAutoPlayNext()
 
         trickplayHelper.onMediaSourceChanged(mediaSource)
 

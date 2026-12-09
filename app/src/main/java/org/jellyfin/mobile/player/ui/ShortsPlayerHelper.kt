@@ -11,14 +11,80 @@ import kotlin.math.roundToInt
 object ShortsDetector {
     const val MAX_DURATION_SECONDS = 185L
     const val MAX_ASPECT_RATIO = 0.85f
-    private const val TICKS_PER_SECOND = 10_000_000L
+    const val TICKS_PER_SECOND = 10_000_000L
 
-    fun isShort(width: Int?, height: Int?, durationSeconds: Long?): Boolean {
-        val validDims = width != null && height != null && width > 0 && height > 0
-        if (!validDims) return false
-        val aspect = width.toFloat() / height.toFloat()
+    fun isQuarterTurn(rotationDegrees: Int?): Boolean {
+        if (rotationDegrees == null) return false
+        val normalized = ((rotationDegrees % 360) + 360) % 360
+        return normalized == 90 || normalized == 270
+    }
+
+    fun parseAspectRatio(aspectRatio: String?): Float? {
+        if (aspectRatio.isNullOrBlank()) return null
+        val trimmed = aspectRatio.trim()
+        val colonParts = trimmed.split(':')
+        if (colonParts.size == 2) {
+            val w = colonParts[0].trim().toFloatOrNull()?.takeIf { it > 0f }
+            val h = colonParts[1].trim().toFloatOrNull()?.takeIf { it > 0f }
+            return if (w != null && h != null) w / h else null
+        }
+        return trimmed.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }
+    }
+
+    fun isShort(
+        width: Int?,
+        height: Int?,
+        durationSeconds: Long?,
+        rotationDegrees: Int? = null,
+        aspectRatioString: String? = null,
+    ): Boolean {
         val validDuration = durationSeconds == null || durationSeconds <= 0L || durationSeconds <= MAX_DURATION_SECONDS
-        return aspect <= MAX_ASPECT_RATIO && validDuration
+        if (!validDuration) return false
+
+        val aspect = computeEffectiveAspectRatio(width, height, rotationDegrees, aspectRatioString)
+            ?: return false
+        return aspect <= MAX_ASPECT_RATIO
+    }
+
+    private fun computeEffectiveAspectRatio(
+        width: Int?,
+        height: Int?,
+        rotationDegrees: Int?,
+        aspectRatioString: String?,
+    ): Float? {
+        val safeWidth = width?.takeIf { it > 0 }
+        val safeHeight = height?.takeIf { it > 0 }
+        if (safeWidth != null && safeHeight != null) {
+            val swapped = isQuarterTurn(rotationDegrees)
+            val effectiveWidth = if (swapped) safeHeight else safeWidth
+            val effectiveHeight = if (swapped) safeWidth else safeHeight
+            val dimAspect = effectiveWidth.toFloat() / effectiveHeight.toFloat()
+            if (dimAspect <= MAX_ASPECT_RATIO) return dimAspect
+            if (rotationDegrees == null) {
+                val parsed = parseAspectRatio(aspectRatioString)
+                if (parsed != null && parsed <= MAX_ASPECT_RATIO) return parsed
+            }
+            return dimAspect
+        }
+        return parseAspectRatio(aspectRatioString)
+    }
+
+    fun isShortFromVideoSize(
+        width: Int,
+        height: Int,
+        unappliedRotationDegrees: Int,
+        pixelWidthHeightRatio: Float,
+        durationSeconds: Long?,
+    ): Boolean {
+        if (width <= 0 || height <= 0) return false
+        val validDuration = durationSeconds == null || durationSeconds <= 0L || durationSeconds <= MAX_DURATION_SECONDS
+        if (!validDuration) return false
+        val safePixelRatio = pixelWidthHeightRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val swapped = isQuarterTurn(unappliedRotationDegrees)
+        val effectiveWidth = if (swapped) height.toFloat() else width.toFloat() * safePixelRatio
+        val effectiveHeight = if (swapped) width.toFloat() * safePixelRatio else height.toFloat()
+        if (effectiveHeight <= 0f) return false
+        return (effectiveWidth / effectiveHeight) <= MAX_ASPECT_RATIO
     }
 
     fun isShort(mediaSource: JellyfinMediaSource?): Boolean {
@@ -28,7 +94,13 @@ object ShortsDetector {
         val height = videoStream?.height ?: mediaSource.item?.height
         val durationSeconds = mediaSource.runTime.inWholeSeconds.takeIf { it > 0L }
             ?: mediaSource.item?.runTimeTicks?.div(TICKS_PER_SECOND)
-        return isShort(width, height, durationSeconds)
+        return isShort(
+            width = width,
+            height = height,
+            durationSeconds = durationSeconds,
+            rotationDegrees = videoStream?.rotation,
+            aspectRatioString = videoStream?.aspectRatio ?: mediaSource.item?.aspectRatio,
+        )
     }
 
     fun isShort(item: BaseItemDto): Boolean {
@@ -39,7 +111,13 @@ object ShortsDetector {
         val width = videoStream?.width ?: item.width
         val height = videoStream?.height ?: item.height
         val durationSeconds = item.runTimeTicks?.div(TICKS_PER_SECOND)
-        return isShort(width, height, durationSeconds)
+        return isShort(
+            width = width,
+            height = height,
+            durationSeconds = durationSeconds,
+            rotationDegrees = videoStream?.rotation,
+            aspectRatioString = videoStream?.aspectRatio ?: item.aspectRatio,
+        )
     }
 }
 
@@ -65,6 +143,12 @@ enum class PlaybackEndAction {
     AUTO_NEXT,
     LOOP_CURRENT,
     STOP_AND_CLOSE,
+}
+
+enum class EndBehaviorDisplayState {
+    AUTO_NEXT,
+    LOOP,
+    STOP,
 }
 
 data class SiblingCandidate(
@@ -166,20 +250,55 @@ object PlaybackEndPolicy {
     @Suppress("LongParameterList")
     fun resolve(
         isShort: Boolean,
-        shortsModeEnabled: Boolean,
         autoPlayNextEnabled: Boolean,
         shortsLoopEnabled: Boolean,
         serverAutoPlayNextEpisodeEnabled: Boolean,
         hasNext: Boolean,
+        autoPlayNextPreferenceSet: Boolean = true,
     ): PlaybackEndAction = when {
         autoPlayNextEnabled && hasNext -> PlaybackEndAction.AUTO_NEXT
-        isShort && shortsModeEnabled && shortsLoopEnabled -> PlaybackEndAction.LOOP_CURRENT
-        !isShort && serverAutoPlayNextEpisodeEnabled && hasNext -> PlaybackEndAction.AUTO_NEXT
+        isShort && shortsLoopEnabled -> PlaybackEndAction.LOOP_CURRENT
+        !isShort && !autoPlayNextPreferenceSet && serverAutoPlayNextEpisodeEnabled && hasNext ->
+            PlaybackEndAction.AUTO_NEXT
         else -> PlaybackEndAction.STOP_AND_CLOSE
+    }
+
+    fun resolveDisplayState(
+        isShort: Boolean,
+        autoPlayNextEnabled: Boolean,
+        shortsLoopEnabled: Boolean,
+    ): EndBehaviorDisplayState = when {
+        autoPlayNextEnabled -> EndBehaviorDisplayState.AUTO_NEXT
+        isShort && shortsLoopEnabled -> EndBehaviorDisplayState.LOOP
+        else -> EndBehaviorDisplayState.STOP
+    }
+
+    fun resolveNextToggleState(
+        isShort: Boolean,
+        autoPlayNextEnabled: Boolean,
+        shortsLoopEnabled: Boolean,
+    ): EndBehaviorDisplayState {
+        val current = resolveDisplayState(isShort, autoPlayNextEnabled, shortsLoopEnabled)
+        return when {
+            isShort && current == EndBehaviorDisplayState.AUTO_NEXT -> EndBehaviorDisplayState.LOOP
+            isShort -> EndBehaviorDisplayState.AUTO_NEXT
+            current == EndBehaviorDisplayState.AUTO_NEXT -> EndBehaviorDisplayState.STOP
+            else -> EndBehaviorDisplayState.AUTO_NEXT
+        }
     }
 }
 
 object QueueSiblingSelector {
+    fun mergeWithAdjacent(
+        currentItemId: UUID,
+        primaryCandidates: List<SiblingCandidate>,
+        adjacentCandidates: List<SiblingCandidate>,
+    ): List<SiblingCandidate> {
+        if (primaryCandidates.any { it.id == currentItemId }) return primaryCandidates
+        if (adjacentCandidates.none { it.id == currentItemId }) return primaryCandidates
+        return (adjacentCandidates + primaryCandidates).distinctBy { it.id }
+    }
+
     fun selectQueueIds(
         currentItemId: UUID,
         currentIsShort: Boolean,
